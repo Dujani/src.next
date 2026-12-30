@@ -1,0 +1,244 @@
+# Workflow propio de Dujani para compilar Kiwi Browser (arm64) en GitHub Actions.
+#
+# Por qué existe: los workflows originales del proyecto NO compilan en Actions.
+# build_apk.yml llama al servidor privado del autor (longbuild.find.kiwi) con un
+# secreto BUILD_KEY, y build_and_sign_release_apk.yml mueve la caché de objetos
+# por rclone al almacenamiento privado del autor con secretos STORAGE_HOST /
+# STORAGE_KEY. Ninguno de esos secretos existe en este fork.
+#
+# Cómo compila este workflow (la misma combinación que hacía el buildbot):
+#   1. La rama "kiwi" contiene solo los archivos modificados por Kiwi sobre una
+#      base antigua; la rama "chromium" contiene esos mismos archivos en su
+#      versión Chromium 132.0.6834.83. Se rebaja "kiwi" encima de "chromium"
+#      (igual que hacía rebase_kiwi_on_top_of_chromium.yml del autor).
+#   2. Se descarga el árbol COMPLETO de Chromium 132.0.6834.83 desde la fuente
+#      oficial de Chromium (ninguna rama de este repo es el árbol completo).
+#   3. Se copian los archivos Kiwi ya rebajados encima del árbol completo.
+#   4. Se compila chrome_public_apk solo para arm64 con GN + ninja.
+#
+# Paquete propio com.dujani.kiwi para convivir con el Kiwi oficial sin tocar
+# sus datos. Firma: keystore temporal de prueba generado dentro del workflow
+# (NO es la clave de firma de Dujani). Sin claves de Google del autor.
+name: 'Dujani: Build Kiwi arm64'
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: dujani-build-arm64
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    env:
+      CHROMIUM_TAG: '132.0.6834.83'
+      CCACHE_DIR: /home/runner/.ccache
+      CCACHE_MAXSIZE: 5G
+      DEPOT_TOOLS_UPDATE: '0'
+
+    steps:
+      - name: Liberar disco del runner
+        run: |
+          df -h
+          free -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          sudo docker image prune --all --force || true
+          sudo apt-get clean || true
+          df -h
+
+      - name: Descargar el fork completo (ramas kiwi y chromium)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          path: kiwi-fork
+
+      - name: Rebajar la rama kiwi encima de la rama chromium (132)
+        working-directory: kiwi-fork
+        run: |
+          git config user.email "github@actions"
+          git config user.name "Dujani Kiwi build"
+          git checkout -b dujani-rebased origin/kiwi
+          if ! git rebase -X theirs origin/chromium; then
+            echo "::error::El rebase de kiwi sobre chromium tuvo conflictos no resueltos automáticamente:"
+            git diff --name-only --diff-filter=U || true
+            git rebase --abort || true
+            exit 1
+          fi
+          git log -1 --oneline
+          echo "Archivos Kiwi rebajados: $(git ls-files | wc -l)"
+
+      - name: Añadir swap para el enlazado
+        run: |
+          sudo fallocate -l 16G /swapfile-dujani || sudo dd if=/dev/zero of=/swapfile-dujani bs=1M count=16384
+          sudo chmod 600 /swapfile-dujani
+          sudo mkswap /swapfile-dujani
+          sudo swapon /swapfile-dujani
+          free -h
+          df -h
+
+      - name: Instalar depot_tools y ccache
+        run: |
+          git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$HOME/depot_tools"
+          echo "$HOME/depot_tools" >> "$GITHUB_PATH"
+          sudo apt-get update
+          sudo apt-get install -y ccache
+          ccache --version
+
+      - name: Restaurar caché de compilación (ccache)
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.ccache
+          key: kiwi-arm64-chromium132-${{ github.run_id }}
+          restore-keys: |
+            kiwi-arm64-chromium132-
+
+      - name: Descargar Chromium completo 132.0.6834.83 (fuente oficial, shallow)
+        run: |
+          mkdir -p chromium
+          cat > chromium/.gclient <<'EOF'
+          solutions = [
+            {
+              "name": "src",
+              "url": "https://chromium.googlesource.com/chromium/src.git",
+              "managed": False,
+              "custom_deps": {},
+              "custom_vars": {},
+            },
+          ]
+          target_os = ["android"]
+          EOF
+          cd chromium
+          gclient sync --nohooks --no-history --shallow --revision "src@$CHROMIUM_TAG" -D
+          df -h
+
+      - name: Instalar dependencias de compilación de Chromium (Android)
+        working-directory: chromium/src
+        run: |
+          sudo build/install-build-deps.sh --android --no-prompt || sudo build/install-build-deps.sh --android
+          df -h
+
+      - name: Copiar los archivos Kiwi rebajados encima de Chromium
+        run: |
+          rsync -a \
+            --exclude='.git' \
+            --exclude='.github' \
+            --exclude='.build' \
+            --exclude='README.md' \
+            --exclude='LICENSE' \
+            --exclude='KIWI_VERSION' \
+            --exclude='CHROMIUM_VERSION' \
+            --exclude='VERSION' \
+            --exclude='fetch_from_upstream.sh' \
+            --exclude='kiwi_logo_circle.svg' \
+            --exclude='.gitignore' \
+            kiwi-fork/ chromium/src/
+          echo "Overlay Kiwi aplicado."
+
+      - name: Cambiar referencias al paquete oficial por com.dujani.kiwi
+        run: |
+          cd chromium/src
+          count=$(grep -rlI 'com\.kiwibrowser\.browser' chrome/android components extensions 2>/dev/null | wc -l || true)
+          echo "Archivos con el paquete oficial antes del cambio: $count"
+          grep -rlI 'com\.kiwibrowser\.browser' chrome/android components extensions 2>/dev/null \
+            | xargs -r sed -i 's/com\.kiwibrowser\.browser/com.dujani.kiwi/g' || true
+          count_after=$(grep -rlI 'com\.kiwibrowser\.browser' chrome/android components extensions 2>/dev/null | wc -l || true)
+          echo "Archivos con el paquete oficial después del cambio: $count_after"
+
+      - name: Ejecutar hooks de gclient (toolchain, SDK/NDK, clang)
+        working-directory: chromium
+        run: |
+          gclient runhooks
+          df -h
+
+      - name: Generar keystore temporal de prueba (no es la clave de Dujani)
+        working-directory: chromium/src
+        run: |
+          keytool -genkeypair -v -keystore keystore.jks -alias dev \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass public_password -keypass public_password \
+            -dname "CN=Dujani Kiwi test build, OU=Actions, O=Dujani, C=MX"
+
+      - name: Configurar GN (args basados en production_build_reference, sin secretos del autor)
+        working-directory: chromium/src
+        run: |
+          mkdir -p out/Release
+          cat > out/Release/args.gn <<EOF
+          target_os = "android"
+          target_cpu = "arm64"
+          is_debug = false
+          is_java_debug = false
+          android_channel = "dev"
+          is_official_build = false
+          is_component_build = false
+          is_chrome_branded = false
+          is_clang = true
+          symbol_level = 0
+          exclude_unwind_tables = false
+          use_unofficial_version_number = false
+          android_default_version_code = "733700004"
+          android_default_version_name = "137.0.7337.0"
+          chrome_public_manifest_package = "com.dujani.kiwi"
+          android_keystore_name = "dev"
+          android_keystore_password = "public_password"
+          android_keystore_path = "$GITHUB_WORKSPACE/chromium/src/keystore.jks"
+          fieldtrial_testing_like_official_build = true
+          icu_use_data_file = false
+          enable_iterator_debugging = false
+          google_api_key = ""
+          google_default_client_id = ""
+          google_default_client_secret = ""
+          use_official_google_api_keys = false
+          ffmpeg_branding = "Chrome"
+          proprietary_codecs = true
+          enable_nacl = false
+          enable_widevine = true
+          enable_mse_mpeg2ts_stream_parser = true
+          enable_remoting = false
+          rtc_use_h264 = false
+          v8_use_external_startup_data = true
+          update_android_aar_prebuilts = true
+          enable_extensions = true
+          enable_pdf = false
+          enable_plugins = false
+          disable_android_lint = true
+          treat_warnings_as_errors = false
+          cc_wrapper = "ccache"
+          EOF
+          cat out/Release/args.gn
+          gn gen out/Release
+
+      - name: Compilar chrome_public_apk (arm64)
+        working-directory: chromium/src
+        run: |
+          df -h
+          free -h
+          autoninja -C out/Release chrome_public_apk
+          ccache -s || true
+          df -h
+
+      - name: Localizar la APK, medir tamaño y SHA-256
+        run: |
+          apk=$(find chromium/src/out/Release/apks -name 'ChromePublic.apk' | head -1)
+          if [ -z "$apk" ]; then
+            echo "::error::No se encontró ChromePublic.apk tras compilar."
+            find chromium/src/out/Release/apks -type f || true
+            exit 1
+          fi
+          cp "$apk" kiwi-dujani-arm64.apk
+          ls -lh kiwi-dujani-arm64.apk
+          sha256sum kiwi-dujani-arm64.apk
+          aapt2=$(find chromium/src/third_party/android_sdk -name aapt2 -type f 2>/dev/null | head -1 || true)
+          if [ -n "$aapt2" ]; then
+            "$aapt2" dump badging kiwi-dujani-arm64.apk | head -5 || true
+          fi
+
+      - name: Subir la APK como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: kiwi-dujani-arm64-apk
+          path: kiwi-dujani-arm64.apk
+          retention-days: 14
+          if-no-files-found: error
