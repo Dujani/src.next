@@ -358,14 +358,40 @@ jobs:
           # mixed_component real consumiría y la adaptación del bucle
           # no). Se declara not_needed en la adaptación, acumulando.
           for i, linea in enumerate(lineas):
-              m = re.search(r'ERROR at (//[^:]+):\d+:\d+: Assignment had no effect', linea)
+              m = re.search(r'ERROR at (//[^:]+):(\d+):\d+: Assignment had no effect', linea)
               if m and i + 1 < len(lineas):
                   codigo = lineas[i + 1]
                   mm = re.match(r'\s*([A-Za-z_][A-Za-z0-9_]*)\s*=', codigo)
                   destino = 'build/rust/mixed_component.gni'
-                  if not mm or not os.path.isfile(destino):
+                  if not mm:
                       continue
                   variable = mm.group(1)
+                  # Ámbito general (corrida #14: export_java_symbols en
+                  # chrome_common_shared_library.gni): not_needed en el
+                  # mismo ámbito, tras la asignación señalada.
+                  archivo_error = m.group(1)[2:]
+                  if os.path.isfile(archivo_error) and not (os.path.isfile(destino) and 'not_needed(invoker' in open(destino).read() and variable.startswith('rs_')):
+                      lineas_archivo = open(archivo_error).read().splitlines()
+                      j = int(m.group(2)) - 1
+                      if 0 <= j < len(lineas_archivo):
+                          sangria = re.match(r'\s*', lineas_archivo[j]).group(0)
+                          balance = 0
+                          k = j
+                          while k < len(lineas_archivo):
+                              balance += lineas_archivo[k].count('[') + lineas_archivo[k].count('(')
+                              balance -= lineas_archivo[k].count(']') + lineas_archivo[k].count(')')
+                              k += 1
+                              if balance <= 0:
+                                  break
+                          marca = sangria + 'not_needed = [ "' + variable + '" ]  # Declarada por el workflow Dujani: asignación sin efecto en este ámbito'
+                          if marca not in lineas_archivo:
+                              lineas_archivo.insert(k, marca)
+                              with open(archivo_error, 'w') as f:
+                                  f.write('\n'.join(lineas_archivo) + '\n')
+                              print(archivo_error + ' not_needed ' + variable + ' en su ámbito línea ' + str(k + 1))
+                              sys.exit(0)
+                  if not os.path.isfile(destino):
+                      continue
                   contenido = open(destino).read()
                   dm = re.search(r'not_needed\(invoker, \[(.*?)\]\)', contenido)
                   if not dm or ('"' + variable + '"') in dm.group(1):
