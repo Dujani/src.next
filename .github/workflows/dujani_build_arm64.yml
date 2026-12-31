@@ -83,6 +83,15 @@ jobs:
         run: |
           git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$HOME/depot_tools"
           echo "$HOME/depot_tools" >> "$GITHUB_PATH"
+          # Inicialización completa de depot_tools (bootstrap): descarga su
+          # Python y crea python3_bin_reldir.txt. Sin esto, gn muere con
+          # "python3_bin_reldir.txt not found" (fallo de la corrida #1).
+          # DEPOT_TOOLS_UPDATE=0 del entorno bloquearía esta primera
+          # inicialización, así que se permite solo para este comando.
+          DEPOT_TOOLS_UPDATE=1 "$HOME/depot_tools/update_depot_tools"
+          export PATH="$HOME/depot_tools:$PATH"
+          gn --version
+          gclient --version || true
           sudo apt-get update
           sudo apt-get install -y ccache
           ccache --version
