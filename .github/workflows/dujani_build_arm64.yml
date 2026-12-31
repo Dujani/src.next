@@ -279,7 +279,7 @@ jobs:
                       continue
                   # Tipo según el uso (corrida #8: definir en falso una
                   # lista rompió la suma a chrome_java_sources).
-                  if ('+= ' + variable) in codigo or variable == 'configs' or variable.endswith(('_sources', '_java_sources', '_deps', '_configs', '_flags', '_dirs')):
+                  if ('+= ' + variable) in codigo or variable == 'configs' or variable.endswith(('_sources', '_java_sources', '_deps', '_configs', '_flags', '_dirs', '_descs')):
                       valor = '[]'
                   elif re.search(variable + r'\s*(==|!=)\s*"', codigo):
                       # Comparación contra cadena (corrida #9 intento 19:
@@ -325,6 +325,28 @@ jobs:
                   with open(archivo, 'w') as f:
                       f.write(nuevo)
                   print(archivo + ' ' + variable + ' redefinida a [] por tipos incompatibles')
+                  sys.exit(0)
+          # Esto no es una lista (corrida #21 intento 54:
+          # chrome_modern_module_descs definida en falso en el intento 53
+          # y asignada a module_descs en chrome/android/BUILD.gn:2156,
+          # que espera lista). Se reescribe su definición a lista vacía
+          # y se reintenta.
+          for i, linea in enumerate(lineas):
+              m = re.search(r'ERROR at (//[^:]+):\d+:\d+: This is not a list', linea)
+              if m and i + 1 < len(lineas):
+                  archivo = m.group(1)[2:]
+                  codigo = lineas[i + 1]
+                  mm = re.search(r'=\s*([A-Za-z_][A-Za-z0-9_]*)\s*$', codigo)
+                  if not mm or not os.path.isfile(archivo):
+                      continue
+                  variable = mm.group(1)
+                  contenido = open(archivo).read()
+                  nuevo, n = re.subn(r'^' + variable + r' = false', variable + ' = []', contenido, count=1, flags=re.M)
+                  if n == 0:
+                      continue
+                  with open(archivo, 'w') as f:
+                      f.write(nuevo)
+                  print(archivo + ' ' + variable + ' redefinida a [] por This is not a list')
                   sys.exit(0)
           # Elemento no encontrado al quitar de una lista (corrida #9
           # intento 23: configs -= [ default_optimization ] sobre la
