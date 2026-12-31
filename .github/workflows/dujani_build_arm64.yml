@@ -230,7 +230,7 @@ jobs:
           # que el bucle define la variable en falso dentro del archivo que
           # la pregunta, en la copia del runner, y reintenta gn gen hasta
           # 60 veces, imprimiendo cada archivo y variable parcheados.
-          for intento in $(seq 1 60); do
+          for intento in $(seq 1 100); do
             if gn gen out/Release > /tmp/gn-gen.log 2>&1; then
               cat /tmp/gn-gen.log
               echo "gn gen correcto en el intento $intento."
@@ -254,9 +254,43 @@ jobs:
                   contenido = open(archivo).read()
                   if re.search(r'^' + variable + r'\s*=', contenido, re.M):
                       continue
+                  # Tipo según el uso (corrida #8: definir en falso una
+                  # lista rompió la suma a chrome_java_sources).
+                  if ('+= ' + variable) in codigo or variable == 'configs' or variable.endswith(('_sources', '_java_sources', '_deps', '_configs', '_flags', '_dirs')):
+                      valor = '[]'
+                  elif variable == 'android_sdk_version':
+                      import subprocess as sp
+                      salida = sp.run(['grep', '-rhoE', '--include=*.gni',
+                                       'android_sdk_version = [0-9]+', '.'],
+                                      capture_output=True, text=True).stdout
+                      nums = re.findall(r'= ([0-9]+)', salida)
+                      valor = nums[0] if nums else '35'
+                      print('android_sdk_version valor usado: ' + valor, file=sys.stderr)
+                  else:
+                      valor = 'false'
                   with open(archivo, 'w') as f:
-                      f.write(variable + ' = false  # Definida por el workflow Dujani: variable de escritorio no declarada en Android\n' + contenido)
-                  print(archivo + ' ' + variable)
+                      f.write(variable + ' = ' + valor + '  # Definida por el workflow Dujani: variable no declarada en este árbol, tipo según su uso\n' + contenido)
+                  print(archivo + ' ' + variable + ' = ' + valor)
+                  sys.exit(0)
+          # Tipos incompatibles al sumar (corrida #8 intento 27): una
+          # variable que el bucle definió en falso se suma a una lista;
+          # se reescribe su definición a lista vacía y se reintenta.
+          for i, linea in enumerate(lineas):
+              m = re.search(r'ERROR at (//[^:]+):\d+:\d+: Incompatible types to add', linea)
+              if m and i + 1 < len(lineas):
+                  archivo = m.group(1)[2:]
+                  codigo = lineas[i + 1]
+                  mm = re.search(r'\+=\s*([A-Za-z_][A-Za-z0-9_]*)', codigo)
+                  if not mm or not os.path.isfile(archivo):
+                      continue
+                  variable = mm.group(1)
+                  contenido = open(archivo).read()
+                  nuevo, n = re.subn(r'^' + variable + r' = false', variable + ' = []', contenido, count=1, flags=re.M)
+                  if n == 0:
+                      continue
+                  with open(archivo, 'w') as f:
+                      f.write(nuevo)
+                  print(archivo + ' ' + variable + ' redefinida a [] por tipos incompatibles')
                   sys.exit(0)
           # Archivo .gni importado que ya no existe en Chromium 132
           # (corrida #5: build/config/chromecast_build.gni desde
@@ -311,10 +345,14 @@ jobs:
                       imports = re.findall(r'import\("//([^"]+\.gni)"\)', contenido_uso)
                       print('Imports de ' + archivo + ': ' + ', '.join(imports), file=sys.stderr)
                       destino = None
-                      for imp in imports:
-                          if os.path.isfile(imp) and 'creado vacío por el workflow Dujani' in open(imp).read():
+                      vacios = [imp for imp in imports
+                                if os.path.isfile(imp) and 'creado vacío por el workflow Dujani' in open(imp).read()]
+                      for imp in vacios:
+                          if os.path.basename(imp) == funcion + '.gni':
                               destino = imp
                               break
+                      if not destino and vacios:
+                          destino = vacios[0]
                       if not destino:
                           continue
                       if os.path.isfile('build/rust/mixed_target.gni'):
@@ -363,8 +401,8 @@ jobs:
               exit 1
             fi
             echo "Parche GN aplicado por el bucle: $parche (intento $intento)"
-            if [ "$intento" -eq 60 ]; then
-              echo "::error::gn gen siguió fallando tras 60 variables definidas."
+            if [ "$intento" -eq 100 ]; then
+              echo "::error::gn gen siguió fallando tras 100 intentos de parche."
               exit 1
             fi
           done
