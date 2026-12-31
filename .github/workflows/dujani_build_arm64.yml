@@ -411,7 +411,7 @@ jobs:
                               k += 1
                               if balance <= 0:
                                   break
-                          marca = sangria + 'not_needed = [ "' + variable + '" ]  # Declarada por el workflow Dujani: asignación sin efecto en este ámbito'
+                          marca = sangria + 'not_needed([ "' + variable + '" ])  # Declarada por el workflow Dujani: asignación sin efecto en este ámbito'
                           if marca not in lineas_archivo:
                               lineas_archivo.insert(k, marca)
                               with open(archivo_error, 'w') as f:
