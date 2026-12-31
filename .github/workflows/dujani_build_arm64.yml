@@ -297,7 +297,56 @@ jobs:
                         (', '.join(candidatos) if candidatos else 'ningún .gni del árbol'),
                         file=sys.stderr)
                   if not candidatos:
-                      continue
+                      # Plantilla que vivía en un .gni que el propio bucle
+                      # creó vacío (corrida #7: mixed_component en
+                      # build/rust/mixed_component.gni, importado por
+                      # base/BUILD.gn). Se escribe la definición real de
+                      # Chromium en ese archivo vacío. Si mixed_target.gni
+                      # no existe en este árbol, se usa component() como
+                      # adaptación declarada en el registro, excluyendo las
+                      # variables rs_* de Rust.
+                      if funcion != 'mixed_component':
+                          continue
+                      contenido_uso = open(archivo).read()
+                      imports = re.findall(r'import\("//([^"]+\.gni)"\)', contenido_uso)
+                      print('Imports de ' + archivo + ': ' + ', '.join(imports), file=sys.stderr)
+                      destino = None
+                      for imp in imports:
+                          if os.path.isfile(imp) and 'creado vacío por el workflow Dujani' in open(imp).read():
+                              destino = imp
+                              break
+                      if not destino:
+                          continue
+                      if os.path.isfile('build/rust/mixed_target.gni'):
+                          definicion_real = (
+                              '# Definición real de mixed_component de Chromium, escrita por el workflow Dujani en el .gni que el bucle creó vacío.\n'
+                              'import("//build/config/rust.gni")\n'
+                              'import("//build/rust/mixed_target.gni")\n\n'
+                              'template("mixed_component") {\n'
+                              '  mixed_target(target_name) {\n'
+                              '    target_type = "component"\n'
+                              '    forward_variables_from(invoker, "*", TESTONLY_AND_VISIBILITY + [ "rs_visibility" ])\n'
+                              '    forward_variables_from(invoker, TESTONLY_AND_VISIBILITY + [ "rs_visibility" ])\n'
+                              '  }\n'
+                              '}\n\n'
+                              'set_defaults("mixed_component") {\n'
+                              '  configs = default_component_configs\n'
+                              '  configs -= [ "//build/config/compiler:prevent_unsafe_narrowing" ]\n'
+                              '}\n')
+                          modo = 'definición real con mixed_target'
+                      else:
+                          definicion_real = (
+                              '# Adaptación declarada por el workflow Dujani: mixed_target.gni no existe en este árbol, mixed_component se define sobre component() excluyendo variables rs_*.\n'
+                              'template("mixed_component") {\n'
+                              '  component(target_name) {\n'
+                              '    forward_variables_from(invoker, "*", [ "rs_sources", "rs_deps", "rs_configs", "rs_visibility", "rs_crate_name", "rs_crate_root", "rs_edition", "rs_flags" ])\n'
+                              '  }\n'
+                              '}\n')
+                          modo = 'adaptación component() sin mixed_target en el árbol'
+                      with open(destino, 'w') as f:
+                          f.write(definicion_real)
+                      print(destino + ' definición mixed_component (' + modo + ')')
+                      sys.exit(0)
                   definicion = candidatos[0]
                   import_linea = 'import("//' + definicion + '")'
                   contenido = open(archivo).read()
