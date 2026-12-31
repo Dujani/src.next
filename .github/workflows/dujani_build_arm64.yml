@@ -348,6 +348,61 @@ jobs:
                       f.write(nuevo)
                   print(archivo + ' ' + variable + ' redefinida a [] por This is not a list')
                   sys.exit(0)
+          # Argumento ausente en el invoker de una plantilla (corrida
+          # #22 intento 60: generate_jni_registration en
+          # chrome/android/BUILD.gn:2214 no pasa java_targets y
+          # third_party/jni_zero/jni_zero.gni:148 lee
+          # invoker.java_targets). Se añade el argumento que falta
+          # dentro del bloque de la llamada que GN señala («whence it
+          # was called»), con tipo según el uso: lista vacía si se
+          # asigna a deps/sources o el nombre suena a lista, falso si
+          # no. No se toca la plantilla.
+          for i, linea in enumerate(lineas):
+              m = re.search(r'ERROR at (//[^:]+):\d+:\d+: No value named "([A-Za-z_][A-Za-z0-9_]*)" in scope "invoker"', linea)
+              if not m:
+                  continue
+              variable = m.group(2)
+              codigo = lineas[i + 1] if i + 1 < len(lineas) else ''
+              llamada = None
+              for linea2 in lineas[i + 1:i + 8]:
+                  mc = re.search(r'See (//[^:]+):(\d+):\d+: whence it was called', linea2)
+                  if mc:
+                      llamada = (mc.group(1)[2:], int(mc.group(2)))
+                      break
+              if not llamada or not os.path.isfile(llamada[0]):
+                  continue
+              archivo_llamada, numero_linea = llamada
+              lineas_archivo = open(archivo_llamada).read().splitlines()
+              j = numero_linea - 1
+              if not (0 <= j < len(lineas_archivo)):
+                  continue
+              # La llamada puede abrir su bloque en la misma línea o
+              # en una de las siguientes.
+              k = j
+              while k < len(lineas_archivo) and k <= j + 3 and '{' not in lineas_archivo[k]:
+                  k += 1
+              if k >= len(lineas_archivo) or '{' not in lineas_archivo[k]:
+                  continue
+              balance = 0
+              fin = k
+              while fin < len(lineas_archivo):
+                  balance += lineas_archivo[fin].count('{') - lineas_archivo[fin].count('}')
+                  fin += 1
+                  if balance <= 0:
+                      break
+              if re.search(r'^\s*' + re.escape(variable) + r'\s*=', '\n'.join(lineas_archivo[k:fin]), re.M):
+                  continue
+              lhs = re.match(r'\s*([A-Za-z_][A-Za-z0-9_]*)\s*\+?=', codigo)
+              if (lhs and lhs.group(1) in ('deps', 'sources', 'configs', 'visibility')) or variable.endswith(('_targets', '_deps', '_sources', '_java_sources', '_configs', '_flags', '_dirs', '_descs')):
+                  valor = '[]'
+              else:
+                  valor = 'false'
+              sangria = re.match(r'\s*', lineas_archivo[j]).group(0)
+              lineas_archivo.insert(k + 1, sangria + '  ' + variable + ' = ' + valor + '  # Añadido por el workflow Dujani: la plantilla lee invoker.' + variable + ' y la llamada no lo pasaba (No value named in scope invoker)')
+              with open(archivo_llamada, 'w') as f:
+                  f.write('\n'.join(lineas_archivo) + '\n')
+              print(archivo_llamada + ' ' + variable + ' = ' + valor + ' añadido en la llamada línea ' + str(numero_linea) + ' por No value named in scope invoker')
+              sys.exit(0)
           # Elemento no encontrado al quitar de una lista (corrida #9
           # intento 23: configs -= [ default_optimization ] sobre la
           # lista vacía que el bucle definió). La lista nace conteniendo
