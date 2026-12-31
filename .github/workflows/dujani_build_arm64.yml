@@ -256,8 +256,19 @@ jobs:
                   if os.path.isfile('/tmp/gn-sin-variable-archivo.txt') and (archivo + ' ' + variable) in open('/tmp/gn-sin-variable-archivo.txt').read():
                       lineas_archivo = open(archivo).read().splitlines()
                       j = int(m.group(2)) - 1
-                      if 0 <= j < len(lineas_archivo) and re.match(re.escape(variable) + r'\s*(\+=|-=|=)', lineas_archivo[j]):
-                          lineas_archivo[j] = '# ' + lineas_archivo[j] + '  # Neutralizada por el workflow Dujani: ' + variable + ' de archivo quitada (Value collision)'
+                      if 0 <= j < len(lineas_archivo) and re.match(r'\s*' + re.escape(variable) + r'\s*(\+=|-=|=)', lineas_archivo[j]):
+                          # Sentencia completa (corrida #13: configs += [
+                          # multilínea con sangría): comentar hasta cerrar
+                          # el balance de corchetes y paréntesis.
+                          balance = 0
+                          k = j
+                          while k < len(lineas_archivo):
+                              balance += lineas_archivo[k].count('[') + lineas_archivo[k].count('(')
+                              balance -= lineas_archivo[k].count(']') + lineas_archivo[k].count(')')
+                              lineas_archivo[k] = '# ' + lineas_archivo[k] + '  # Neutralizada por el workflow Dujani: ' + variable + ' de archivo quitada (Value collision)'
+                              k += 1
+                              if balance <= 0:
+                                  break
                           with open(archivo, 'w') as f:
                               f.write('\n'.join(lineas_archivo) + '\n')
                           print(archivo + ' ' + variable + ' uso de archivo neutralizado línea ' + str(j + 1))
