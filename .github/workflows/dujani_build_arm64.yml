@@ -330,6 +330,30 @@ jobs:
                       f.write(nuevo)
                   print(archivo + ' ' + variable + ' nace con ' + elemento + ' para el -= posterior')
                   sys.exit(0)
+          # Asignación sin efecto (corrida #10 intento 32:
+          # rs_cxx_bindings en base/BUILD.gn, variable que el
+          # mixed_component real consumiría y la adaptación del bucle
+          # no). Se declara not_needed en la adaptación, acumulando.
+          for i, linea in enumerate(lineas):
+              m = re.search(r'ERROR at (//[^:]+):\d+:\d+: Assignment had no effect', linea)
+              if m and i + 1 < len(lineas):
+                  codigo = lineas[i + 1]
+                  mm = re.match(r'\s*([A-Za-z_][A-Za-z0-9_]*)\s*=', codigo)
+                  destino = 'build/rust/mixed_component.gni'
+                  if not mm or not os.path.isfile(destino):
+                      continue
+                  variable = mm.group(1)
+                  contenido = open(destino).read()
+                  dm = re.search(r'not_needed\(invoker, \[(.*?)\]\)', contenido)
+                  if not dm or ('"' + variable + '"') in dm.group(1):
+                      continue
+                  dentro = dm.group(1).strip()
+                  nuevo_dentro = (dentro + ', ' if dentro else '') + '"' + variable + '"'
+                  nuevo = contenido[:dm.start()] + 'not_needed(invoker, [ ' + nuevo_dentro + ' ])' + contenido[dm.end():]
+                  with open(destino, 'w') as f:
+                      f.write(nuevo)
+                  print(destino + ' not_needed ' + variable + ' (asignación sin efecto en ' + m.group(1)[2:] + ')')
+                  sys.exit(0)
           # Archivo .gni importado que ya no existe en Chromium 132
           # (corrida #5: build/config/chromecast_build.gni desde
           # //base/BUILD.gn): se crea vacío en la copia del runner y las
@@ -414,6 +438,7 @@ jobs:
                           definicion_real = (
                               '# Adaptación declarada por el workflow Dujani: mixed_target.gni no existe en este árbol, mixed_component se define sobre component() excluyendo variables rs_*.\n'
                               'template("mixed_component") {\n'
+                              '  not_needed(invoker, [])  # Variables declaradas no usadas por el workflow Dujani\n'
                               '  component(target_name) {\n'
                               '    forward_variables_from(invoker, "*", [ "rs_sources", "rs_deps", "rs_configs", "rs_visibility", "rs_crate_name", "rs_crate_root", "rs_edition", "rs_flags" ])\n'
                               '  }\n'
