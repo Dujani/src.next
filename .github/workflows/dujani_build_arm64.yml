@@ -90,8 +90,13 @@ jobs:
           # inicialización, así que se permite solo para este comando.
           DEPOT_TOOLS_UPDATE=1 "$HOME/depot_tools/update_depot_tools"
           export PATH="$HOME/depot_tools:$PATH"
-          gn --version
-          gclient --version || true
+          # Verificación con gclient, que sí vive en depot_tools y dispara su
+          # bootstrap de Python. NO usar gn --version aquí: el gn de
+          # depot_tools es un envoltorio que busca el binario real, y ese lo
+          # descarga Chromium en su árbol tras los hooks (fallo corrida #2:
+          # "gn.py: Unable to find gn in your $PATH"). gn se verifica dentro
+          # de chromium/src, justo antes de gn gen.
+          gclient --version
           sudo apt-get update
           sudo apt-get install -y ccache
           ccache --version
@@ -217,6 +222,7 @@ jobs:
           cc_wrapper = "ccache"
           EOF
           cat out/Release/args.gn
+          gn --version
           gn gen out/Release
 
       - name: Compilar chrome_public_apk (arm64)
