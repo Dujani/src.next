@@ -242,15 +242,27 @@ jobs:
           texto = open('/tmp/gn-gen.log').read()
           lineas = texto.splitlines()
           for i, linea in enumerate(lineas):
-              m = re.search(r'ERROR at (//[^:]+):\d+:(\d+): Undefined identifier', linea)
+              m = re.search(r'ERROR at (//[^:]+):(\d+):(\d+): Undefined identifier', linea)
               if m and i + 1 < len(lineas):
                   archivo = m.group(1)[2:]
                   codigo = lineas[i + 1]
-                  resto = codigo[int(m.group(2)) - 1:]
+                  resto = codigo[int(m.group(3)) - 1:]
                   nombre = re.match(r'[A-Za-z_][A-Za-z0-9_]*', resto)
                   if not nombre or not os.path.isfile(archivo):
                       continue
                   variable = nombre.group(0)
+                  # Variable de archivo quitada por Value collision: no
+                  # redefinirla; neutralizar su uso de nivel archivo.
+                  if os.path.isfile('/tmp/gn-sin-variable-archivo.txt') and (archivo + ' ' + variable) in open('/tmp/gn-sin-variable-archivo.txt').read():
+                      lineas_archivo = open(archivo).read().splitlines()
+                      j = int(m.group(2)) - 1
+                      if 0 <= j < len(lineas_archivo) and re.match(re.escape(variable) + r'\s*(\+=|-=|=)', lineas_archivo[j]):
+                          lineas_archivo[j] = '# ' + lineas_archivo[j] + '  # Neutralizada por el workflow Dujani: ' + variable + ' de archivo quitada (Value collision)'
+                          with open(archivo, 'w') as f:
+                              f.write('\n'.join(lineas_archivo) + '\n')
+                          print(archivo + ' ' + variable + ' uso de archivo neutralizado línea ' + str(j + 1))
+                          sys.exit(0)
+                      continue
                   contenido = open(archivo).read()
                   if re.search(r'^' + variable + r'\s*=', contenido, re.M):
                       continue
@@ -354,35 +366,32 @@ jobs:
                       f.write(nuevo)
                   print(destino + ' not_needed ' + variable + ' (asignación sin efecto en ' + m.group(1)[2:] + ')')
                   sys.exit(0)
-          # Colisión de valor (corrida #11 intento 38: configs definido
-          # por el bucle a nivel de archivo choca con
-          # default_compiler_configs de BUILDCONFIG al aplicar los
-          # valores por defecto a base_static). GN no choca si los
-          # valores son idénticos: se reescribe configs con la lista
-          # literal leída de BUILDCONFIG.gn, declarada en el registro.
+          # Colisión de valor (corridas #11/#12: configs de archivo
+          # puesto por el bucle choca con default_compiler_configs
+          # evaluado, que no coincide con la lista literal). Se quita
+          # la definición de archivo y se neutralizan los configs
+          # +=/-= de nivel archivo, declarados; se recuerda el
+          # archivo para no redefinirla.
           texto = '\n'.join(lineas)
-          m = re.search(r'Value collision\..*?defaults contains "([A-Za-z_][A-Za-z0-9_]*)".*?See (//[^:]+):\d+:\d+: defined here\.\s*\n\s*\1 = ([A-Za-z_][A-Za-z0-9_]*).*?See (//[^:]+):\d+:\d+: defined here\.', texto, re.S)
+          m = re.search(r'Value collision\..*?defaults contains "([A-Za-z_][A-Za-z0-9_]*)".*?See //[^:]+:\d+:\d+: defined here\..*?See (//[^:]+):\d+:\d+: defined here\.', texto, re.S)
           if m:
-              variable, archivo_defaults, variable_defaults, archivo = m.group(1), m.group(2)[2:], m.group(3), m.group(4)[2:]
-              contenido_defaults = open(archivo_defaults).read()
-              dm = re.search(re.escape(variable_defaults) + r'\s*=\s*\[(.*?)\]', contenido_defaults, re.S)
-              if dm:
-                  elementos = re.findall(r'"([^"]+)"', dm.group(1))
-                  resto = re.sub(r'"[^"]*"', '', dm.group(1)).replace(',', '').strip()
-                  if elementos and not resto:
-                      lista = '[ ' + ', '.join('"' + e + '"' for e in elementos) + ' ]'
-                      lineas_archivo = open(archivo).read().splitlines()
-                      for j, l in enumerate(lineas_archivo):
-                          if re.match(r'\s*' + re.escape(variable) + r'\s*=', l) and 'Definida por el workflow Dujani' in l:
-                              if lista in l:
-                                  break
-                              lineas_archivo[j] = variable + ' = ' + lista + '  # Definida por el workflow Dujani: idéntica a ' + variable_defaults + ' de ' + archivo_defaults + ' para evitar Value collision'
-                              with open(archivo, 'w') as f:
-                                  f.write('\n'.join(lineas_archivo) + '\n')
-                              print(archivo + ' ' + variable + ' = ' + lista + ' (idéntica a ' + variable_defaults + ' leída de ' + archivo_defaults + ')')
-                              sys.exit(0)
-                  else:
-                      print(variable_defaults + ' en ' + archivo_defaults + ' no es lista literal simple; no se inventa valor para ' + variable)
+              variable, archivo = m.group(1), m.group(2)[2:]
+              lineas_archivo = open(archivo).read().splitlines()
+              cambios = []
+              for j, l in enumerate(lineas_archivo):
+                  if re.match(r'\s*' + re.escape(variable) + r'\s*=', l) and 'workflow Dujani' in l:
+                      lineas_archivo[j] = '# ' + variable + ' de archivo quitada por el workflow Dujani: mandan los valores por defecto de BUILDCONFIG (Value collision)'
+                      cambios.append('definición quitada línea ' + str(j + 1))
+                  elif re.match(re.escape(variable) + r'\s*(\+=|-=)', l):
+                      lineas_archivo[j] = '# ' + l + '  # Neutralizada por el workflow Dujani: ' + variable + ' de archivo quitada (Value collision)'
+                      cambios.append('línea neutralizada ' + str(j + 1))
+              if cambios:
+                  with open(archivo, 'w') as f:
+                      f.write('\n'.join(lineas_archivo) + '\n')
+                  with open('/tmp/gn-sin-variable-archivo.txt', 'a') as f:
+                      f.write(archivo + ' ' + variable + '\n')
+                  print(archivo + ' ' + variable + ' de archivo quitada (' + ', '.join(cambios) + ')')
+                  sys.exit(0)
           # Archivo .gni importado que ya no existe en Chromium 132
           # (corrida #5: build/config/chromecast_build.gni desde
           # //base/BUILD.gn): se crea vacío en la copia del runner y las
