@@ -366,6 +366,34 @@ jobs:
                   if not mm:
                       continue
                   variable = mm.group(1)
+                  # Vía alterna (corrida #15: rs_deps repetido tras el
+                  # not_needed en mixed_component, porque llega por
+                  # testing/test.gni y jni_zero.gni): si el mismo
+                  # archivo+línea+variable se repite, neutralizar la
+                  # asignación concreta señalada por GN, declarada.
+                  clave = m.group(1)[2:] + ':' + m.group(2) + ':' + variable
+                  intentados = open('/tmp/gn-assignment-intentados.txt').read() if os.path.isfile('/tmp/gn-assignment-intentados.txt') else ''
+                  if clave in intentados.splitlines():
+                      archivo_error = m.group(1)[2:]
+                      lineas_archivo = open(archivo_error).read().splitlines()
+                      j = int(m.group(2)) - 1
+                      if 0 <= j < len(lineas_archivo) and not lineas_archivo[j].lstrip().startswith('#'):
+                          balance = 0
+                          k = j
+                          while k < len(lineas_archivo):
+                              balance += lineas_archivo[k].count('[') + lineas_archivo[k].count('(')
+                              balance -= lineas_archivo[k].count(']') + lineas_archivo[k].count(')')
+                              lineas_archivo[k] = '# ' + lineas_archivo[k] + '  # Neutralizada por el workflow Dujani: asignación sin efecto repetida, vía alterna'
+                              k += 1
+                              if balance <= 0:
+                                  break
+                          with open(archivo_error, 'w') as f:
+                              f.write('\n'.join(lineas_archivo) + '\n')
+                          print(archivo_error + ' ' + variable + ' asignación neutralizada línea ' + str(j + 1) + ' (vía alterna)')
+                          sys.exit(0)
+                      continue
+                  with open('/tmp/gn-assignment-intentados.txt', 'a') as f:
+                      f.write(clave + '\n')
                   # Ámbito general (corrida #14: export_java_symbols en
                   # chrome_common_shared_library.gni): not_needed en el
                   # mismo ámbito, tras la asignación señalada.
