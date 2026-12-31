@@ -517,8 +517,8 @@ jobs:
                                   break
                           definicion = ('# Definición declarada por el workflow Dujani: ' + funcion + ' no existe en este árbol; plantilla vacía sin objetivo (pruebas que no deben compilar, fuera de la APK).\n'
                                         'template("' + funcion + '") {\n'
-                                        '  not_needed([ "target_name" ])
-'                                        '  not_needed(invoker, "*")\n'
+                                        '  not_needed([ "target_name" ])\n'
+                                        '  not_needed(invoker, "*")\n'
                                         '}\n')
                           if destino:
                               if ('template("' + funcion + '")') not in open(destino).read():
