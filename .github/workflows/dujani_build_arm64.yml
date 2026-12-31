@@ -220,47 +220,52 @@ jobs:
           disable_android_lint = true
           treat_warnings_as_errors = false
           cc_wrapper = "ccache"
-          enable_updater = false
-          enable_enterprise_companion = false
           EOF
           cat out/Release/args.gn
           gn --version
           # Bucle de variables GN no definidas: el BUILD.gn raíz del overlay
-          # Kiwi pregunta por variables de escritorio que en Android no se
-          # definen (corrida #3: enable_updater). Si gn gen para por un
-          # identificador no definido, se agrega en falso a args.gn y se
-          # reintenta, hasta 30 veces, imprimiendo cada variable agregada.
-          for intento in $(seq 1 30); do
+          # Kiwi pregunta por variables de escritorio que en Android nadie
+          # declara (corrida #3/#4: enable_updater). Un argumento en args.gn
+          # NO crea la variable si nadie la declara con declare_args, así
+          # que el bucle define la variable en falso dentro del archivo que
+          # la pregunta, en la copia del runner, y reintenta gn gen hasta
+          # 60 veces, imprimiendo cada archivo y variable parcheados.
+          for intento in $(seq 1 60); do
             if gn gen out/Release > /tmp/gn-gen.log 2>&1; then
               cat /tmp/gn-gen.log
               echo "gn gen correcto en el intento $intento."
               break
             fi
             cat /tmp/gn-gen.log
-            # El error GN trae archivo:línea:columna y la línea de código
-            # siguiente; la columna señala el inicio exacto de la variable.
-            variable=$(python3 - <<'PYEOF'
-          import re, sys
+            parche=$(python3 - <<'PYEOF'
+          import re, sys, os
           lineas = open('/tmp/gn-gen.log').read().splitlines()
           for i, linea in enumerate(lineas):
-              m = re.search(r':\d+:(\d+): Undefined identifier', linea)
+              m = re.search(r'ERROR at (//[^:]+):\d+:(\d+): Undefined identifier', linea)
               if m and i + 1 < len(lineas):
+                  archivo = m.group(1)[2:]
                   codigo = lineas[i + 1]
-                  resto = codigo[int(m.group(1)) - 1:]
+                  resto = codigo[int(m.group(2)) - 1:]
                   nombre = re.match(r'[A-Za-z_][A-Za-z0-9_]*', resto)
-                  if nombre:
-                      print(nombre.group(0))
-                      sys.exit(0)
+                  if not nombre or not os.path.isfile(archivo):
+                      continue
+                  variable = nombre.group(0)
+                  contenido = open(archivo).read()
+                  if re.search(r'^' + variable + r'\s*=', contenido, re.M):
+                      continue
+                  with open(archivo, 'w') as f:
+                      f.write(variable + ' = false  # Definida por el workflow Dujani: variable de escritorio no declarada en Android\n' + contenido)
+                  print(archivo + ' ' + variable)
+                  sys.exit(0)
           PYEOF
           )
-            if [ -z "$variable" ] || grep -q "^$variable =" out/Release/args.gn; then
-              echo "::error::gn gen falló por una causa distinta a una variable no definida (intento $intento)."
+            if [ -z "$parche" ]; then
+              echo "::error::gn gen falló por una causa distinta a una variable no definida parcheable (intento $intento)."
               exit 1
             fi
-            echo "Variable GN no definida detectada: $variable = false (intento $intento)"
-            echo "$variable = false" >> out/Release/args.gn
-            if [ "$intento" -eq 30 ]; then
-              echo "::error::gn gen siguió fallando tras 30 variables agregadas."
+            echo "Variable GN definida en falso en el archivo que la pregunta: $parche (intento $intento)"
+            if [ "$intento" -eq 60 ]; then
+              echo "::error::gn gen siguió fallando tras 60 variables definidas."
               exit 1
             fi
           done
