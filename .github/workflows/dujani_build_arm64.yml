@@ -272,6 +272,41 @@ jobs:
                       f.write('# Archivo creado vacío por el workflow Dujani: el overlay Kiwi lo importa y ya no existe en Chromium 132.\n')
                   print(archivo + ' (archivo .gni creado vacío)')
                   sys.exit(0)
+          # Función o plantilla desconocida (corrida #6: generate_jni en
+          # //net/BUILD.gn:2484): se busca en el árbol Chromium 132 dónde
+          # está definida la plantilla y, si aparece en un .gni, se
+          # antepone ese import al archivo que la usa. Si no aparece en
+          # ninguna parte, no se inventa sustituto y el bucle se detiene.
+          import subprocess
+          for i, linea in enumerate(lineas):
+              m = re.search(r'ERROR at (//[^:]+):\d+:(\d+): Unknown function', linea)
+              if m and i + 1 < len(lineas):
+                  archivo = m.group(1)[2:]
+                  codigo = lineas[i + 1]
+                  resto = codigo[int(m.group(2)) - 1:]
+                  nombre = re.match(r'[A-Za-z_][A-Za-z0-9_]*', resto)
+                  if not nombre or not os.path.isfile(archivo):
+                      continue
+                  funcion = nombre.group(0)
+                  salida = subprocess.run(
+                      ['grep', '-rl', '--include=*.gni',
+                       'template("' + funcion + '")', '.'],
+                      capture_output=True, text=True).stdout.splitlines()
+                  candidatos = [c[2:] for c in salida if c.startswith('./')]
+                  print('Plantilla ' + funcion + ' definida en: ' +
+                        (', '.join(candidatos) if candidatos else 'ningún .gni del árbol'),
+                        file=sys.stderr)
+                  if not candidatos:
+                      continue
+                  definicion = candidatos[0]
+                  import_linea = 'import("//' + definicion + '")'
+                  contenido = open(archivo).read()
+                  if import_linea in contenido:
+                      continue
+                  with open(archivo, 'w') as f:
+                      f.write(import_linea + '  # Import antepuesto por el workflow Dujani: define la plantilla ' + funcion + ' que este archivo usa\n' + contenido)
+                  print(archivo + ' import ' + definicion + ' (' + funcion + ')')
+                  sys.exit(0)
           PYEOF
           )
             if [ -z "$parche" ]; then
