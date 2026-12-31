@@ -258,6 +258,17 @@ jobs:
                   # lista rompió la suma a chrome_java_sources).
                   if ('+= ' + variable) in codigo or variable == 'configs' or variable.endswith(('_sources', '_java_sources', '_deps', '_configs', '_flags', '_dirs')):
                       valor = '[]'
+                  elif re.search(variable + r'\s*(==|!=)\s*"', codigo):
+                      # Comparación contra cadena (corrida #9 intento 19:
+                      # use_allocator == "none"): valor real del árbol o
+                      # cadena vacía, nunca false.
+                      import subprocess as sp
+                      salida = sp.run(['grep', '-rhoE', '--include=*.gni',
+                                       variable + ' = "[^"]*"', '.'],
+                                      capture_output=True, text=True).stdout
+                      vals = re.findall(r'= ("[^"]*")', salida)
+                      valor = vals[0] if vals else '""'
+                      print(variable + ' valor usado: ' + valor, file=sys.stderr)
                   elif variable == 'android_sdk_version':
                       import subprocess as sp
                       salida = sp.run(['grep', '-rhoE', '--include=*.gni',
@@ -291,6 +302,33 @@ jobs:
                   with open(archivo, 'w') as f:
                       f.write(nuevo)
                   print(archivo + ' ' + variable + ' redefinida a [] por tipos incompatibles')
+                  sys.exit(0)
+          # Elemento no encontrado al quitar de una lista (corrida #9
+          # intento 23: configs -= [ default_optimization ] sobre la
+          # lista vacía que el bucle definió). La lista nace conteniendo
+          # el elemento para que el -= lo encuentre y lo quite.
+          for i, linea in enumerate(lineas):
+              m = re.search(r'ERROR at (//[^:]+):\d+:\d+: Item not found', linea)
+              if m and i + 1 < len(lineas):
+                  archivo = m.group(1)[2:]
+                  codigo = lineas[i + 1]
+                  mm = re.search(r'([A-Za-z_][A-Za-z0-9_]*)\s*-=\s*\[\s*"([^"]+)"', codigo)
+                  if not mm or not os.path.isfile(archivo):
+                      continue
+                  variable, elemento = mm.group(1), mm.group(2)
+                  contenido = open(archivo).read()
+                  dm = re.search(r'^' + variable + r' = \[(.*?)\]', contenido, re.M)
+                  if not dm:
+                      print('Item not found sin definición del bucle: ' + archivo + ' ' + variable + ' ' + elemento, file=sys.stderr)
+                      continue
+                  if elemento in dm.group(1):
+                      continue
+                  dentro = dm.group(1).strip()
+                  nuevo_dentro = (dentro + ', ' if dentro else '') + '"' + elemento + '"'
+                  nuevo = contenido[:dm.start()] + variable + ' = [ ' + nuevo_dentro + ' ]' + contenido[dm.end():]
+                  with open(archivo, 'w') as f:
+                      f.write(nuevo)
+                  print(archivo + ' ' + variable + ' nace con ' + elemento + ' para el -= posterior')
                   sys.exit(0)
           # Archivo .gni importado que ya no existe en Chromium 132
           # (corrida #5: build/config/chromecast_build.gni desde
