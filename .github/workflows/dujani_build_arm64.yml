@@ -239,7 +239,8 @@ jobs:
             cat /tmp/gn-gen.log
             parche=$(python3 - <<'PYEOF'
           import re, sys, os
-          lineas = open('/tmp/gn-gen.log').read().splitlines()
+          texto = open('/tmp/gn-gen.log').read()
+          lineas = texto.splitlines()
           for i, linea in enumerate(lineas):
               m = re.search(r'ERROR at (//[^:]+):\d+:(\d+): Undefined identifier', linea)
               if m and i + 1 < len(lineas):
@@ -257,13 +258,27 @@ jobs:
                       f.write(variable + ' = false  # Definida por el workflow Dujani: variable de escritorio no declarada en Android\n' + contenido)
                   print(archivo + ' ' + variable)
                   sys.exit(0)
+          # Archivo .gni importado que ya no existe en Chromium 132
+          # (corrida #5: build/config/chromecast_build.gni desde
+          # //base/BUILD.gn): se crea vacío en la copia del runner y las
+          # variables que debiera definir las irá definiendo en falso el
+          # bucle anterior en los archivos que las pregunten.
+          m = re.search(r'Unable to load "[^"]*/src/([^"]+\.gni)"', texto)
+          if m:
+              archivo = m.group(1)
+              if not os.path.isfile(archivo):
+                  os.makedirs(os.path.dirname(archivo) or '.', exist_ok=True)
+                  with open(archivo, 'w') as f:
+                      f.write('# Archivo creado vacío por el workflow Dujani: el overlay Kiwi lo importa y ya no existe en Chromium 132.\n')
+                  print(archivo + ' (archivo .gni creado vacío)')
+                  sys.exit(0)
           PYEOF
           )
             if [ -z "$parche" ]; then
               echo "::error::gn gen falló por una causa distinta a una variable no definida parcheable (intento $intento)."
               exit 1
             fi
-            echo "Variable GN definida en falso en el archivo que la pregunta: $parche (intento $intento)"
+            echo "Parche GN aplicado por el bucle: $parche (intento $intento)"
             if [ "$intento" -eq 60 ]; then
               echo "::error::gn gen siguió fallando tras 60 variables definidas."
               exit 1
