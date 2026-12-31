@@ -220,10 +220,52 @@ jobs:
           disable_android_lint = true
           treat_warnings_as_errors = false
           cc_wrapper = "ccache"
+          enable_updater = false
+          enable_enterprise_companion = false
           EOF
           cat out/Release/args.gn
           gn --version
-          gn gen out/Release
+          # Bucle de variables GN no definidas: el BUILD.gn raíz del overlay
+          # Kiwi pregunta por variables de escritorio que en Android no se
+          # definen (corrida #3: enable_updater). Si gn gen para por un
+          # identificador no definido, se agrega en falso a args.gn y se
+          # reintenta, hasta 30 veces, imprimiendo cada variable agregada.
+          for intento in $(seq 1 30); do
+            if gn gen out/Release > /tmp/gn-gen.log 2>&1; then
+              cat /tmp/gn-gen.log
+              echo "gn gen correcto en el intento $intento."
+              break
+            fi
+            cat /tmp/gn-gen.log
+            # El error GN trae archivo:línea:columna y la línea de código
+            # siguiente; la columna señala el inicio exacto de la variable.
+            variable=$(python3 - <<'PYEOF'
+          import re, sys
+          lineas = open('/tmp/gn-gen.log').read().splitlines()
+          for i, linea in enumerate(lineas):
+              m = re.search(r':\d+:(\d+): Undefined identifier', linea)
+              if m and i + 1 < len(lineas):
+                  codigo = lineas[i + 1]
+                  resto = codigo[int(m.group(1)) - 1:]
+                  nombre = re.match(r'[A-Za-z_][A-Za-z0-9_]*', resto)
+                  if nombre:
+                      print(nombre.group(0))
+                      sys.exit(0)
+          PYEOF
+          )
+            if [ -z "$variable" ] || grep -q "^$variable =" out/Release/args.gn; then
+              echo "::error::gn gen falló por una causa distinta a una variable no definida (intento $intento)."
+              exit 1
+            fi
+            echo "Variable GN no definida detectada: $variable = false (intento $intento)"
+            echo "$variable = false" >> out/Release/args.gn
+            if [ "$intento" -eq 30 ]; then
+              echo "::error::gn gen siguió fallando tras 30 variables agregadas."
+              exit 1
+            fi
+          done
+          echo "Argumentos GN finales:"
+          cat out/Release/args.gn
 
       - name: Compilar chrome_public_apk (arm64)
         working-directory: chromium/src
