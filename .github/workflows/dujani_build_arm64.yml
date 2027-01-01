@@ -317,6 +317,29 @@ jobs:
                       vals = re.findall(r'= ("[^"]*")', salida)
                       valor = vals[0] if vals else etiquetas_android_deps.get(variable, 'false')
                       print(variable + ' etiqueta usada: ' + valor, file=sys.stderr)
+                  elif variable.endswith('_version_code') or variable.endswith('_version_name') or re.search(r'\b(version_code|version_name)\s*=\s*' + re.escape(variable) + r'\b', codigo):
+                      # Código/nombre de versión (corrida #26 intento 79:
+                      # chrome_modern_version_code nació en falso en
+                      # chrome/android/chrome_public_apk_tmpl.gni y en el
+                      # intento 82 GN abortó «This is not a string» en
+                      # //build/config/android/rules.gni:2445 sobre
+                      # version_code = _version_code, boolean = false).
+                      # Es cadena, nunca false: valor real de los .gni del
+                      # árbol o el mismo android_default_version_code /
+                      # android_default_version_name de args.gn
+                      # (137.0.7337.0 arm64), para no inventar otro código.
+                      import subprocess as sp
+                      salida = sp.run(['grep', '-rhoE', '--include=*.gni',
+                                       variable + ' = "[^"]*"', '.'],
+                                      capture_output=True, text=True).stdout
+                      vals = re.findall(r'= ("[^"]*")', salida)
+                      if vals:
+                          valor = vals[0]
+                      elif variable.endswith('_version_name'):
+                          valor = '"137.0.7337.0"'
+                      else:
+                          valor = '"733700004"'
+                      print(variable + ' versión usada: ' + valor, file=sys.stderr)
                   elif ('+= ' + variable) in codigo or variable == 'configs' or any(seg in variable for seg in ('_sources', '_java_sources', '_deps', '_configs', '_flags', '_dirs', '_descs', '_targets')) or re.search(r'\brebase_path\(\s*' + re.escape(variable) + r'\b', codigo) or re.search(r'\b(sources|deps|configs|visibility|public_deps|data)\s*\+=.*\b' + re.escape(variable) + r'\b', codigo):
                       valor = '[]'
                   elif re.search(variable + r'\s*(==|!=)\s*"', codigo):
@@ -461,6 +484,54 @@ jobs:
                           f.write(nuevo)
                       print(archivo + ' ' + variable + ' redefinida a etiqueta ' + valor + ' por Dependency is not a string')
                       sys.exit(0)
+          # Esto no es una cadena (corrida #26 intento 82: «This is not
+          # a string» en //build/config/android/rules.gni:2445:22 sobre
+          # version_code = _version_code, boolean = false, vía
+          # compile_resources de rules.gni:2419, android_apk_or_module
+          # de rules.gni:3356 y chrome_public_apk_tmpl.gni:166, tras
+          # definir el bucle chrome_modern_version_code = false en el
+          # intento 79). Red de seguridad: en los archivos llamantes
+          # que GN señala se busca la definición en falso del bucle de
+          # una variable *_version_code/*_version_name y se reescribe a
+          # la cadena de args.gn (733700004 / 137.0.7337.0); si el lado
+          # derecho del error es directamente una variable definida en
+          # falso por el bucle en ese archivo, también se reescribe a
+          # cadena vacía o a la de versión según su nombre. Sin
+          # definición del bucle no se inventa y el bucle se detiene.
+          for i, linea in enumerate(lineas):
+              if not re.search(r'ERROR at //[^:]+:\d+:\d+: This is not a string', linea):
+                  continue
+              codigo = lineas[i + 1] if i + 1 < len(lineas) else ''
+              archivos_candidatos = []
+              m_err = re.search(r'ERROR at (//[^:]+):\d+:\d+:', linea)
+              if m_err:
+                  archivos_candidatos.append(m_err.group(1)[2:])
+              for linea2 in lineas[i + 1:]:
+                  mc = re.search(r'See (//[^:]+):\d+:\d+: whence it was called', linea2)
+                  if mc:
+                      archivos_candidatos.append(mc.group(1)[2:])
+              mm_rhs = re.search(r'=\s*([A-Za-z_][A-Za-z0-9_]*)\s*$', codigo)
+              for archivo in archivos_candidatos:
+                  if not os.path.isfile(archivo):
+                      continue
+                  contenido = open(archivo).read()
+                  for dm in re.finditer(r'^([A-Za-z_][A-Za-z0-9_]*) = false', contenido, re.M):
+                      variable = dm.group(1)
+                      if variable.endswith('_version_code'):
+                          valor = '"733700004"'
+                      elif variable.endswith('_version_name'):
+                          valor = '"137.0.7337.0"'
+                      elif mm_rhs and variable == mm_rhs.group(1):
+                          valor = '""'
+                      else:
+                          continue
+                      nuevo, n = re.subn(r'^' + variable + r' = false', variable + ' = ' + valor, contenido, count=1, flags=re.M)
+                      if n == 0:
+                          continue
+                      with open(archivo, 'w') as f:
+                          f.write(nuevo)
+                      print(archivo + ' ' + variable + ' redefinida a ' + valor + ' por This is not a string')
+                      sys.exit(0)
           # Argumento ausente en el invoker de una plantilla (corrida
           # #22 intento 60: generate_jni_registration en
           # chrome/android/BUILD.gn:2214 no pasa java_targets y
@@ -506,7 +577,11 @@ jobs:
               if re.search(r'^\s*' + re.escape(variable) + r'\s*=', '\n'.join(lineas_archivo[k:fin]), re.M):
                   continue
               lhs = re.match(r'\s*([A-Za-z_][A-Za-z0-9_]*)\s*\+?=', codigo)
-              if (lhs and lhs.group(1) in ('deps', 'sources', 'configs', 'visibility')) or variable.endswith(('_targets', '_deps', '_sources', '_java_sources', '_configs', '_flags', '_dirs', '_descs')):
+              if variable.endswith('_version_code'):
+                  valor = '"733700004"'
+              elif variable.endswith('_version_name'):
+                  valor = '"137.0.7337.0"'
+              elif (lhs and lhs.group(1) in ('deps', 'sources', 'configs', 'visibility')) or variable.endswith(('_targets', '_deps', '_sources', '_java_sources', '_configs', '_flags', '_dirs', '_descs')):
                   valor = '[]'
               else:
                   valor = 'false'
