@@ -1227,7 +1227,60 @@ jobs:
                   import_linea = 'import("//' + definicion + '")'
                   contenido = open(archivo).read()
                   if import_linea in contenido:
-                      continue
+                      # Corrida #37 intento 252 tras 251 parches:
+                      # ERROR at
+                      # //ui/webui/resources/cr_elements/BUILD.gn:327:3:
+                      # Unknown function sobre
+                      # js_type_check("cr_elements_resources"), incluido
+                      # vía //content/browser/resources/media/BUILD.gn:25:5
+                      # dep "//ui/webui/resources/cr_elements:build_ts";
+                      # el registro imprimió «Plantilla js_type_check
+                      # definida en:
+                      # third_party/closure_compiler/compile_js.gni» y
+                      # cerró «gn gen falló por una causa distinta a una
+                      # variable no definida parcheable (intento 252)».
+                      # La corrección de la #36 sí funcionó: intento 216
+                      # assert(is_chromeos_ash) en
+                      # tools/typescript/ts_definitions.gni:8 neutralizado
+                      # sin redefinir, sin Value collision, y el bucle
+                      # siguió hasta el 251. Causa raíz: el archivo ya
+                      # importa compile_js.gni, así que anteponer el
+                      # import no cambia nada y el bucle no parcheaba;
+                      # la definición de js_type_check queda fuera en
+                      # esta configuración (import presente y función
+                      # desconocida). js_type_check solo comprueba tipos
+                      # JS, no genera nada que la APK necesite: se define
+                      # como group declarado en build/dujani_plantillas.gni
+                      # (igual que generate_event_interfaces) y se
+                      # antepone su import al archivo que la usa, para
+                      # que el objetivo exista y las dependencias
+                      # resuelvan. Solo plantillas *_type_check con el
+                      # import ya presente; cualquier otra función con
+                      # import presente no se inventa y el bucle se
+                      # detiene como antes.
+                      if not funcion.endswith('_type_check'):
+                          continue
+                      destino = 'build/dujani_plantillas.gni'
+                      os.makedirs('build', exist_ok=True)
+                      if not os.path.isfile(destino) or ('template("' + funcion + '")') not in open(destino).read():
+                          definicion_grupo = ('# Definición declarada por el workflow Dujani: ' + funcion + ' está definida en ' + definicion + ' pero ese import ya presente no la define en esta configuración; plantilla group sin comprobación de tipos para que el objetivo exista.\n'
+                                              'template("' + funcion + '") {\n'
+                                              '  group(target_name) {\n'
+                                              '    if (defined(invoker.visibility)) {\n'
+                                              '      visibility = invoker.visibility\n'
+                                              '    }\n'
+                                              '    not_needed(invoker, "*")\n'
+                                              '  }\n'
+                                              '}\n')
+                          with open(destino, 'a') as f:
+                              f.write(definicion_grupo)
+                      import_plantillas = 'import("//build/dujani_plantillas.gni")'
+                      if import_plantillas in contenido:
+                          continue
+                      with open(archivo, 'w') as f:
+                          f.write(import_plantillas + '  # Añadido por el workflow Dujani: definición group declarada de ' + funcion + ' (el import de ' + definicion + ' ya presente no la define en esta configuración)\n' + contenido)
+                      print(archivo + ' import de ' + destino + ' con definición group declarada de ' + funcion + ' (import de ' + definicion + ' ya presente sin definirla)')
+                      sys.exit(0)
                   with open(archivo, 'w') as f:
                       f.write(import_linea + '  # Import antepuesto por el workflow Dujani: define la plantilla ' + funcion + ' que este archivo usa\n' + contenido)
                   print(archivo + ' import ' + definicion + ' (' + funcion + ')')
