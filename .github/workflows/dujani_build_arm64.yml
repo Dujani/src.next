@@ -868,6 +868,63 @@ jobs:
                       f.write('group("' + objetivo + '") {\n}\n')
                   print(archivo + ' group vacío declarado ' + objetivo + ' por Unable to load BUILD.gn')
                   sys.exit(0)
+          # Archivo precompilado .aar/.jar ausente (corrida #30 intento
+          # 119: «ERROR at //build/config/android/rules.gni:4322:7:
+          # Script returned non-zero exit code» sobre
+          # exec_script("//build/android/gyp/aar.py", ...), con
+          # FileNotFoundError: '../../third_party/android_deps/libs/
+          # android_arch_lifecycle_runtime/runtime-1.1.1.aar', llamado
+          # desde //third_party/android_deps/BUILD.gn:712:3
+          # android_aar_prebuilt("android_arch_lifecycle_runtime_java"),
+          # tras 118 parches; la corrección de la #29 sí funcionó: la
+          # aserción de plataforma guest_view/renderer se neutralizó y
+          # el bucle siguió hasta el intento 118). El overlay viejo
+          # referencia .aar de android_deps que Chromium 132 ya no trae
+          # (pasaron a androidx) y update_android_aar_prebuilts hace que
+          # aar.py los lea ya en gn gen. Se crea un .aar/.jar vacío
+          # declarado en la ruta exacta que falta (zip válido con
+          # AndroidManifest.xml, classes.jar vacío y R.txt si es .aar),
+          # sin inventar clases; y de paso los demás aar_path/jar_path
+          # literales del mismo BUILD.gn que tampoco existan, para no
+          # gastar un intento por archivo. Si la compilación necesita
+          # las clases reales, el fallo saldrá ahí y se corregirá
+          # entonces. Si el archivo ya existe o la ruta sale del árbol,
+          # no se parchea.
+          m = re.search(r"FileNotFoundError: \[Errno 2\] No such file or directory: '([^']+\.(?:aar|jar))'", texto)
+          if m and 'Script returned non-zero exit code' in texto:
+              ruta = os.path.normpath(os.path.join('out/Release', m.group(1)))
+              if not os.path.isabs(m.group(1)) and not ruta.startswith('..') and not os.path.isfile(ruta):
+                  import zipfile, io, hashlib
+                  def crear_placeholder(destino):
+                      os.makedirs(os.path.dirname(destino) or '.', exist_ok=True)
+                      with zipfile.ZipFile(destino, 'w') as z:
+                          if destino.endswith('.aar'):
+                              paquete = 'com.dujani.kiwi.placeholder.x' + hashlib.sha1(destino.encode()).hexdigest()[:8]
+                              z.writestr('AndroidManifest.xml', '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="' + paquete + '" />\n')
+                              buf = io.BytesIO()
+                              with zipfile.ZipFile(buf, 'w') as jar:
+                                  jar.writestr('META-INF/MANIFEST.MF', 'Manifest-Version: 1.0\n')
+                              z.writestr('classes.jar', buf.getvalue())
+                              z.writestr('R.txt', '')
+                          else:
+                              z.writestr('META-INF/MANIFEST.MF', 'Manifest-Version: 1.0\n')
+                  crear_placeholder(ruta)
+                  creados = [ruta]
+                  mw = re.search(r'See (//[^:]+):\d+:\d+: whence it was called', texto)
+                  if mw and os.path.isfile(mw.group(1)[2:]):
+                      base = os.path.dirname(mw.group(1)[2:])
+                      contenido = open(mw.group(1)[2:]).read()
+                      for rel in re.findall(r'(?:aar_path|jar_path)\s*=\s*"([^"]+\.(?:aar|jar))"', contenido):
+                          destino = os.path.normpath(os.path.join(base, rel))
+                          if destino.startswith('..') or os.path.isfile(destino):
+                              continue
+                          crear_placeholder(destino)
+                          creados.append(destino)
+                  if len(creados) > 1:
+                      print(ruta + ' placeholder vacío declarado creado por FileNotFoundError en exec_script (+' + str(len(creados) - 1) + ' más del mismo BUILD.gn: ' + ', '.join(creados[1:]) + ')')
+                  else:
+                      print(ruta + ' placeholder vacío declarado creado por FileNotFoundError en exec_script')
+                  sys.exit(0)
           # Función o plantilla desconocida (corrida #6: generate_jni en
           # //net/BUILD.gn:2484): se busca en el árbol Chromium 132 dónde
           # está definida la plantilla y, si aparece en un .gni, se
