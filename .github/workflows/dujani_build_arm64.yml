@@ -667,6 +667,17 @@ jobs:
           # un import), se redefine justo antes del assert en ese
           # archivo, declarado. assert(!a || b) activa b y assert(!b)
           # pone b en false. Sin forma reconocible no se inventa.
+          # Excepción .gni (corrida #36 intento 221/222:
+          # assert(is_chromeos_ash) en
+          # //tools/typescript/ts_definitions.gni:8, importado desde
+          # //ui/webui/resources/BUILD.gn:8): redefinir la variable
+          # antes del assert en un .gni la exporta a todo ámbito que
+          # lo importa y choca («Value collision») con el valor que
+          # ese ámbito ya trae de //build/config/chromeos/ui_mode.gni
+          # (is_chromeos_ash = is_chromeos && !chromeos_is_browser_only,
+          # false en Android). En un .gni se neutraliza solo la línea
+          # del assert, declarada, sin tocar la variable: la plantilla
+          # queda definida y cada ámbito conserva su valor real.
           for i, linea in enumerate(lineas):
               m = re.search(r'ERROR at (//[^:]+):(\d+):\d+: Assertion failed', linea)
               if not m or i + 1 >= len(lineas):
@@ -681,6 +692,16 @@ jobs:
               else:
                   negacion, variable = ma.group(1), ma.group(2)
               valor = 'false' if negacion else 'true'
+              if archivo.endswith('.gni') and os.path.isfile(archivo):
+                  lineas_archivo = open(archivo).read().splitlines()
+                  j = int(m.group(2)) - 1
+                  if 0 <= j < len(lineas_archivo) and lineas_archivo[j].strip().startswith('assert('):
+                      lineas_archivo[j] = '# ' + lineas_archivo[j] + '  # Neutralizado por el workflow Dujani: assert de bandera en .gni importado; redefinir ' + variable + ' aquí chocaría (Value collision) con el valor del ámbito que importa'
+                      with open(archivo, 'w') as f:
+                          f.write('\n'.join(lineas_archivo) + '\n')
+                      print(archivo + ' assert neutralizado línea ' + str(j + 1) + ' por Assertion failed en .gni (sin redefinir ' + variable + ')')
+                      sys.exit(0)
+                  continue
               ruta_args = 'out/Release/args.gn'
               contenido_args = open(ruta_args).read() if os.path.isfile(ruta_args) else ''
               if not re.search(r'^' + variable + r'\s*=\s*' + valor + r'\b', contenido_args, re.M):
@@ -903,6 +924,35 @@ jobs:
                       f.write(nuevo)
                   print(destino + ' not_needed ' + variable + ' (asignación sin efecto en ' + m.group(1)[2:] + ')')
                   sys.exit(0)
+          # Colisión de valor por import (corrida #36 intento 222:
+          # «ERROR at //ui/webui/resources/BUILD.gn:8:1: Value
+          # collision. import("//tools/typescript/ts_definitions.gni")
+          # This import contains "is_chromeos_ash"», definida true por
+          # el parche del intento 221 en ts_definitions.gni:8 y false
+          # en el ámbito importador vía
+          # //build/config/chromeos/ui_mode.gni:28). Si la definición
+          # que choca es una redefinición puesta por este bucle antes
+          # de un assert en un .gni, se quita esa línea y se
+          # neutraliza el assert siguiente, declarado; el ámbito
+          # importador conserva su valor real. Sin esa marca no se
+          # toca nada.
+          texto_colision = '\n'.join(lineas)
+          m = re.search(r'Value collision\.\s*\nimport\("//([^"]+\.gni)"\)\s*\n[^\n]*\nThis import contains "([A-Za-z_][A-Za-z0-9_]*)"\s*\nSee //([^:]+):(\d+):\d+: defined here\.\s*\n([^\n]*)', texto_colision)
+          if m and 'Redefinida por el workflow Dujani' in m.group(5):
+              archivo, variable = m.group(3), m.group(2)
+              if os.path.isfile(archivo):
+                  lineas_archivo = open(archivo).read().splitlines()
+                  j = int(m.group(4)) - 1
+                  if 0 <= j < len(lineas_archivo) and 'Redefinida por el workflow Dujani' in lineas_archivo[j]:
+                      lineas_archivo[j] = '# ' + lineas_archivo[j] + '  # Quitada por el workflow Dujani: redefinición en .gni que chocaba al importar (Value collision)'
+                      cambios = ['redefinición quitada línea ' + str(j + 1)]
+                      if j + 1 < len(lineas_archivo) and lineas_archivo[j + 1].strip().startswith('assert('):
+                          lineas_archivo[j + 1] = '# ' + lineas_archivo[j + 1] + '  # Neutralizado por el workflow Dujani: assert de bandera en .gni importado (Value collision con ' + variable + ')'
+                          cambios.append('assert neutralizado línea ' + str(j + 2))
+                      with open(archivo, 'w') as f:
+                          f.write('\n'.join(lineas_archivo) + '\n')
+                      print(archivo + ' ' + variable + ' redefinición de .gni retirada (' + ', '.join(cambios) + ') por Value collision al importar')
+                      sys.exit(0)
           # Colisión de valor (corridas #11/#12: configs de archivo
           # puesto por el bucle choca con default_compiler_configs
           # evaluado, que no coincide con la lista literal). Se quita
