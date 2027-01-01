@@ -230,7 +230,7 @@ jobs:
           # que el bucle define la variable en falso dentro del archivo que
           # la pregunta, en la copia del runner, y reintenta gn gen hasta
           # 60 veces, imprimiendo cada archivo y variable parcheados.
-          for intento in $(seq 1 100); do
+          for intento in $(seq 1 200); do
             if gn gen out/Release > /tmp/gn-gen.log 2>&1; then
               cat /tmp/gn-gen.log
               echo "gn gen correcto en el intento $intento."
@@ -277,6 +277,28 @@ jobs:
                   contenido = open(archivo).read()
                   if re.search(r'^' + variable + r'\s*=', contenido, re.M):
                       continue
+                  # Etiquetas de dependencia (corrida #25 intento 83:
+                  # dagger_java_target nació en falso y en el intento 84
+                  # GN abortó «Dependency is not a string» en
+                  # //build/config/android/internal_rules.gni:169 vía
+                  # java_group("dagger_java") de
+                  # //third_party/android_deps/BUILD.gn:10, porque el
+                  # overlay viejo usa deps = [ dagger_java_target ] sin
+                  # la guarda defined() de Chromium 132). Una variable
+                  # que entra sola en deps/public_deps o termina en
+                  # _target es una etiqueta (cadena), nunca false: valor
+                  # real buscado en los .gni del árbol y, si no está, la
+                  # etiqueta por defecto que la rama chromium 132 pone
+                  # en el else de su guarda defined() para las variables
+                  # de android_deps.
+                  etiquetas_android_deps = {
+                      'dagger_java_target': '"//third_party/android_deps:com_google_dagger_dagger_java"',
+                      'dagger_annotation_processor_target': '"//third_party/android_build_tools/dagger_compiler:dagger_compiler_java"',
+                      'guava_android_target': '"//third_party/android_deps:com_google_guava_guava_android_java"',
+                      'material_design_target': '"//third_party/android_deps:com_google_android_material_material_java"',
+                      'android_proto_runtime': '":com_google_protobuf_protobuf_javalite_java"',
+                      'playcore_target': '"//third_party/android_deps:com_google_android_play_feature_delivery_java"',
+                  }
                   # Tipo según el uso (corrida #8: definir en falso una
                   # lista rompió la suma a chrome_java_sources).
                   # Corrida #23 intento 73: blink_core_sources_aom no
@@ -287,7 +309,15 @@ jobs:
                   # segmento de lista va en medio del nombre, si la
                   # variable entra en rebase_path(...) o si se suma,
                   # envuelta en una llamada, a sources/deps/configs.
-                  if ('+= ' + variable) in codigo or variable == 'configs' or any(seg in variable for seg in ('_sources', '_java_sources', '_deps', '_configs', '_flags', '_dirs', '_descs', '_targets')) or re.search(r'\brebase_path\(\s*' + re.escape(variable) + r'\b', codigo) or re.search(r'\b(sources|deps|configs|visibility|public_deps|data)\s*\+=.*\b' + re.escape(variable) + r'\b', codigo):
+                  if variable in etiquetas_android_deps or variable.endswith('_target') or re.search(r'\b(deps|public_deps)\s*=\s*\[\s*' + re.escape(variable) + r'\s*\]', codigo):
+                      import subprocess as sp
+                      salida = sp.run(['grep', '-rhoE', '--include=*.gni',
+                                       variable + ' = "[^"]*"', '.'],
+                                      capture_output=True, text=True).stdout
+                      vals = re.findall(r'= ("[^"]*")', salida)
+                      valor = vals[0] if vals else etiquetas_android_deps.get(variable, 'false')
+                      print(variable + ' etiqueta usada: ' + valor, file=sys.stderr)
+                  elif ('+= ' + variable) in codigo or variable == 'configs' or any(seg in variable for seg in ('_sources', '_java_sources', '_deps', '_configs', '_flags', '_dirs', '_descs', '_targets')) or re.search(r'\brebase_path\(\s*' + re.escape(variable) + r'\b', codigo) or re.search(r'\b(sources|deps|configs|visibility|public_deps|data)\s*\+=.*\b' + re.escape(variable) + r'\b', codigo):
                       valor = '[]'
                   elif re.search(variable + r'\s*(==|!=)\s*"', codigo):
                       # Comparación contra cadena (corrida #9 intento 19:
@@ -379,6 +409,58 @@ jobs:
                       f.write(nuevo)
                   print(archivo + ' ' + variable + ' redefinida a [] por rebase_path requires a list or a string')
                   sys.exit(0)
+          # Dependencia que no es cadena (corrida #25 intento 84:
+          # «Dependency is not a string» en
+          # //build/config/android/internal_rules.gni:169:37 sobre
+          # get_label_info(_possible_dep, "label_no_toolchain"), vía
+          # write_build_config de //build/config/android/rules.gni:972
+          # y java_group("dagger_java") de
+          # //third_party/android_deps/BUILD.gn:10, tras definir el
+          # bucle dagger_java_target = false en el intento 83). Red de
+          # seguridad: en el archivo llamante que GN señala se busca la
+          # variable que entra sola en deps/public_deps y que el bucle
+          # definió en falso, y se reescribe su definición a la etiqueta
+          # real del árbol (.gni) o a la por defecto de android_deps en
+          # Chromium 132; sin etiqueta conocida no se inventa y el
+          # bucle se detiene.
+          for i, linea in enumerate(lineas):
+              if not re.search(r'ERROR at //[^:]+:\d+:\d+: Dependency is not a string', linea):
+                  continue
+              etiquetas_android_deps = {
+                  'dagger_java_target': '"//third_party/android_deps:com_google_dagger_dagger_java"',
+                  'dagger_annotation_processor_target': '"//third_party/android_build_tools/dagger_compiler:dagger_compiler_java"',
+                  'guava_android_target': '"//third_party/android_deps:com_google_guava_guava_android_java"',
+                  'material_design_target': '"//third_party/android_deps:com_google_android_material_material_java"',
+                  'android_proto_runtime': '":com_google_protobuf_protobuf_javalite_java"',
+                  'playcore_target': '"//third_party/android_deps:com_google_android_play_feature_delivery_java"',
+              }
+              for linea2 in lineas[i + 1:]:
+                  mc = re.search(r'See (//[^:]+):\d+:\d+: whence it was called', linea2)
+                  if not mc:
+                      continue
+                  archivo = mc.group(1)[2:]
+                  if not os.path.isfile(archivo):
+                      continue
+                  contenido = open(archivo).read()
+                  for mm in re.finditer(r'\b(?:deps|public_deps)\s*=\s*\[\s*([A-Za-z_][A-Za-z0-9_]*)\s*\]', contenido):
+                      variable = mm.group(1)
+                      if not re.search(r'^' + variable + r' = false', contenido, re.M):
+                          continue
+                      import subprocess as sp
+                      salida = sp.run(['grep', '-rhoE', '--include=*.gni',
+                                       variable + ' = "[^"]*"', '.'],
+                                      capture_output=True, text=True).stdout
+                      vals = re.findall(r'= ("[^"]*")', salida)
+                      valor = vals[0] if vals else etiquetas_android_deps.get(variable)
+                      if not valor:
+                          continue
+                      nuevo, n = re.subn(r'^' + variable + r' = false', variable + ' = ' + valor, contenido, count=1, flags=re.M)
+                      if n == 0:
+                          continue
+                      with open(archivo, 'w') as f:
+                          f.write(nuevo)
+                      print(archivo + ' ' + variable + ' redefinida a etiqueta ' + valor + ' por Dependency is not a string')
+                      sys.exit(0)
           # Argumento ausente en el invoker de una plantilla (corrida
           # #22 intento 60: generate_jni_registration en
           # chrome/android/BUILD.gn:2214 no pasa java_targets y
@@ -726,8 +808,8 @@ jobs:
               exit 1
             fi
             echo "Parche GN aplicado por el bucle: $parche (intento $intento)"
-            if [ "$intento" -eq 100 ]; then
-              echo "::error::gn gen siguió fallando tras 100 intentos de parche."
+            if [ "$intento" -eq 200 ]; then
+              echo "::error::gn gen siguió fallando tras 200 intentos de parche."
               exit 1
             fi
           done
