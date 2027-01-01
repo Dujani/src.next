@@ -541,6 +541,23 @@ jobs:
           # "//components/guest_view/renderer", tras 92 parches; la
           # corrección de la #28 sí funcionó: Unable to load
           # components/cast_channel/BUILD.gn no volvió a aparecer).
+          # Segunda forma, corrida #34 intento 171 tras 170 parches:
+          # «Assertion failed» en
+          # //chrome/browser/ui/user_education/BUILD.gn:5:1 sobre
+          # assert(is_win || is_mac || is_linux || is_chromeos),
+          # incluido desde //chrome/test/BUILD.gn:365:7 con la
+          # dependencia "//chrome/browser/ui/user_education",; la
+          # corrección de la #33 sí funcionó: el assert de
+          # _is_trichrome cayó en el intento 153, se parcheó la
+          # derivación en chrome_bundle_tmpl.gni línea 28 y no volvió,
+          # y el bucle siguió hasta el 170 protegiendo también
+          # invoker.include_32_bit_webview (intentos 169 y 170). La
+          # lista positiva de plataformas de escritorio tampoco
+          # incluye Android, así que es la misma clase de objetivo
+          # ajeno pedido sin guarda; ojo, sin este manejador el de
+          # banderas de abajo leería assert(is_win || is_mac) y
+          # activaría is_mac en args.gn, que es justo lo que no se
+          # debe hacer.
           # is_android vale true porque target_os es android y no se
           # puede falsear sin romper todo el árbol: ese objetivo no es
           # para Android y el overlay viejo lo pide sin guarda. Se
@@ -555,7 +572,7 @@ jobs:
               if not m or i + 1 >= len(lineas):
                   continue
               codigo = lineas[i + 1].strip()
-              ma = re.match(r'assert\(\s*!is_android\b.*\)\s*$', codigo)
+              ma = re.match(r'assert\(\s*(?:!is_android\b.*|is_(?:win|mac|linux|chromeos|fuchsia|ios)(?:\s*\|\|\s*is_(?:win|mac|linux|chromeos|fuchsia|ios))*)\s*(?:,.*)?\)\s*$', codigo)
               if not ma:
                   continue
               directorio = os.path.dirname(m.group(1)[2:])
