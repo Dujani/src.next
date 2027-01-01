@@ -794,6 +794,31 @@ jobs:
                       f.write('# Archivo creado vacío por el workflow Dujani: el overlay Kiwi lo importa y ya no existe en Chromium 132.\n')
                   print(archivo + ' (archivo .gni creado vacío)')
                   sys.exit(0)
+          # BUILD.gn de un objetivo que ya no existe en Chromium 132
+          # (corrida #28 intento 88: «Unable to load
+          # ".../src/components/cast_channel/BUILD.gn"» sobre
+          # "//components/cast_channel:unit_tests" en
+          # //components/BUILD.gn:329:7; el overlay viejo referencia un
+          # directorio que el árbol 132 ya no trae). Se crea ese
+          # BUILD.gn con el objetivo pedido como group vacío declarado,
+          # para que la etiqueta resuelva sin inventar código; si la
+          # compilación necesita lo real, el fallo saldrá ahí y se
+          # corregirá entonces. Sin etiqueta en la línea siguiente, el
+          # objetivo es el nombre del directorio, como manda GN.
+          m = re.search(r'ERROR at //[^:]+:\d+:\d+: Unable to load "[^"]*/src/([^"]+/BUILD\.gn)"', texto)
+          if m:
+              archivo = m.group(1)
+              if not os.path.isfile(archivo):
+                  objetivo = os.path.basename(os.path.dirname(archivo))
+                  etiqueta = re.search(r'"//' + re.escape(os.path.dirname(archivo)) + r'(?::([A-Za-z0-9_.-]+))?"', texto)
+                  if etiqueta and etiqueta.group(1):
+                      objetivo = etiqueta.group(1)
+                  os.makedirs(os.path.dirname(archivo) or '.', exist_ok=True)
+                  with open(archivo, 'w') as f:
+                      f.write('# Archivo creado por el workflow Dujani: el overlay Kiwi referencia este objetivo y el directorio ya no existe en Chromium 132; group vacío declarado, sin código inventado.\n')
+                      f.write('group("' + objetivo + '") {\n}\n')
+                  print(archivo + ' group vacío declarado ' + objetivo + ' por Unable to load BUILD.gn')
+                  sys.exit(0)
           # Función o plantilla desconocida (corrida #6: generate_jni en
           # //net/BUILD.gn:2484): se busca en el árbol Chromium 132 dónde
           # está definida la plantilla y, si aparece en un .gni, se
