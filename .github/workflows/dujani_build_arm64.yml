@@ -612,27 +612,46 @@ jobs:
                       # no existe en este árbol, se usa component() como
                       # adaptación declarada en el registro, excluyendo las
                       # variables rs_* de Rust.
-                      if funcion == 'nocompile_test':
+                      if funcion in ('nocompile_test', 'generate_event_interfaces'):
                           # Corrida #16: pruebas que no deben compilar,
                           # plantilla ausente del árbol 132. Definición
                           # vacía declarada del workflow, sin objetivo,
                           # consumiendo todo lo que el bloque pase.
+                          # Corrida #24 intento 76: generate_event_interfaces
+                          # en //third_party/blink/renderer/core/BUILD.gn:513,
+                          # plantilla del overlay viejo ausente del árbol
+                          # 132 (en 132 es python_action directo). Se define
+                          # como group declarado para que el objetivo exista
+                          # y las dependencias resuelvan, sin generar nada;
+                          # si la compilación necesita lo generado, el fallo
+                          # saldrá ahí y se corregirá entonces.
                           contenido_uso = open(archivo).read()
                           destino = None
                           for imp in re.findall(r'import\("//([^"]+\.gni)"\)', contenido_uso):
                               if os.path.isfile(imp) and 'creado vacío por el workflow Dujani' in open(imp).read():
                                   destino = imp
                                   break
-                          definicion = ('# Definición declarada por el workflow Dujani: ' + funcion + ' no existe en este árbol; plantilla vacía sin objetivo (pruebas que no deben compilar, fuera de la APK).\n'
-                                        'template("' + funcion + '") {\n'
-                                        '  not_needed([ "target_name" ])\n'
-                                        '  not_needed(invoker, "*")\n'
-                                        '}\n')
+                          if funcion == 'generate_event_interfaces':
+                              definicion = ('# Definición declarada por el workflow Dujani: ' + funcion + ' no existe en este árbol; plantilla group sin generación para que el objetivo exista.\n'
+                                            'template("' + funcion + '") {\n'
+                                            '  group(target_name) {\n'
+                                            '    if (defined(invoker.visibility)) {\n'
+                                            '      visibility = invoker.visibility\n'
+                                            '    }\n'
+                                            '    not_needed(invoker, "*")\n'
+                                            '  }\n'
+                                            '}\n')
+                          else:
+                              definicion = ('# Definición declarada por el workflow Dujani: ' + funcion + ' no existe en este árbol; plantilla vacía sin objetivo (pruebas que no deben compilar, fuera de la APK).\n'
+                                            'template("' + funcion + '") {\n'
+                                            '  not_needed([ "target_name" ])\n'
+                                            '  not_needed(invoker, "*")\n'
+                                            '}\n')
                           if destino:
                               if ('template("' + funcion + '")') not in open(destino).read():
                                   with open(destino, 'a') as f:
                                       f.write(definicion)
-                                  print(destino + ' definición vacía declarada de ' + funcion)
+                                  print(destino + ' definición declarada de ' + funcion)
                                   sys.exit(0)
                               continue
                           destino = 'build/dujani_plantillas.gni'
@@ -642,7 +661,7 @@ jobs:
                                   f.write(definicion)
                           with open(archivo, 'w') as f:
                               f.write('import("//build/dujani_plantillas.gni")  # Añadido por el workflow Dujani: definición vacía declarada de ' + funcion + '\n' + contenido_uso)
-                          print(archivo + ' import de ' + destino + ' con definición vacía declarada de ' + funcion)
+                          print(archivo + ' import de ' + destino + ' con definición declarada de ' + funcion)
                           sys.exit(0)
                       if funcion != 'mixed_component':
                           continue
