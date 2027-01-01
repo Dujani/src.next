@@ -279,7 +279,15 @@ jobs:
                       continue
                   # Tipo según el uso (corrida #8: definir en falso una
                   # lista rompió la suma a chrome_java_sources).
-                  if ('+= ' + variable) in codigo or variable == 'configs' or variable.endswith(('_sources', '_java_sources', '_deps', '_configs', '_flags', '_dirs', '_descs')):
+                  # Corrida #23 intento 73: blink_core_sources_aom no
+                  # termina en _sources (termina en _aom) y su uso era
+                  # sources += rebase_path(blink_core_sources_aom, "",
+                  # "aom"), así que nació en falso y rebase_path lo
+                  # rechazó en el intento 75. Lista también si el
+                  # segmento de lista va en medio del nombre, si la
+                  # variable entra en rebase_path(...) o si se suma,
+                  # envuelta en una llamada, a sources/deps/configs.
+                  if ('+= ' + variable) in codigo or variable == 'configs' or any(seg in variable for seg in ('_sources', '_java_sources', '_deps', '_configs', '_flags', '_dirs', '_descs', '_targets')) or re.search(r'\brebase_path\(\s*' + re.escape(variable) + r'\b', codigo) or re.search(r'\b(sources|deps|configs|visibility|public_deps|data)\s*\+=.*\b' + re.escape(variable) + r'\b', codigo):
                       valor = '[]'
                   elif re.search(variable + r'\s*(==|!=)\s*"', codigo):
                       # Comparación contra cadena (corrida #9 intento 19:
@@ -347,6 +355,29 @@ jobs:
                   with open(archivo, 'w') as f:
                       f.write(nuevo)
                   print(archivo + ' ' + variable + ' redefinida a [] por This is not a list')
+                  sys.exit(0)
+          # rebase_path sobre una variable definida en falso (corrida
+          # #23 intento 75: sources += rebase_path(
+          # blink_core_sources_aom, "", "aom") en
+          # third_party/blink/renderer/core/BUILD.gn:210, definida en
+          # falso en el intento 73). Se reescribe su definición a
+          # lista vacía y se reintenta; si ya es lista, no se toca.
+          for i, linea in enumerate(lineas):
+              m = re.search(r'ERROR at (//[^:]+):\d+:\d+: rebase_path requires a list or a string', linea)
+              if m and i + 1 < len(lineas):
+                  archivo = m.group(1)[2:]
+                  codigo = lineas[i + 1]
+                  mm = re.search(r'rebase_path\(\s*([A-Za-z_][A-Za-z0-9_]*)', codigo)
+                  if not mm or not os.path.isfile(archivo):
+                      continue
+                  variable = mm.group(1)
+                  contenido = open(archivo).read()
+                  nuevo, n = re.subn(r'^' + variable + r' = false', variable + ' = []', contenido, count=1, flags=re.M)
+                  if n == 0:
+                      continue
+                  with open(archivo, 'w') as f:
+                      f.write(nuevo)
+                  print(archivo + ' ' + variable + ' redefinida a [] por rebase_path requires a list or a string')
                   sys.exit(0)
           # Argumento ausente en el invoker de una plantilla (corrida
           # #22 intento 60: generate_jni_registration en
