@@ -1061,6 +1061,52 @@ jobs:
           # +=/-= de nivel archivo, declarados; se recuerda el
           # archivo para no redefinirla.
           texto = '\n'.join(lineas)
+          # Elemento duplicado en lista (corrida #44 intento 115 tras
+          # 114 parches: «ERROR at
+          # //chrome/android/chrome_common_shared_library.gni:95:18:
+          # Duplicate item "//build/config/android:lld_branch_target_hardening"
+          # in list» sobre configs += [
+          # "//build/config/android:lld_branch_target_hardening" ],
+          # con definición previa en //build/config/BUILDCONFIG.gn:481:24
+          # _linker_configs += [ ... ], llamada vía
+          # chrome_common_shared_library.gni:87:3,
+          # //android_webview/BUILD.gn:1159:3 y :1185:1
+          # webview_chromium_library("libwebviewchromium"), incluido
+          # por //BUILD.gn:433:11 "//android_webview:empty_group";
+          # cierre intento 115 exit 1. La corrección de la #43 sí
+          # funcionó: intento 106 definición declarada de
+          # generate_product_config_srcjar en build/util/version.gni
+          # (el .gni vacío que ese archivo ya importaba) y el bucle
+          # siguió hasta el 114. Causa raíz: el overlay Kiwi viejo
+          # añade a configs un config que Chromium 160 ya mete en los
+          # valores por defecto vía BUILDCONFIG, y GN prohíbe
+          # duplicados en configs. Se quita solo el elemento
+          # duplicado de la línea señalada (si es el único de la
+          # lista, se comenta la línea entera declarada); el config
+          # sigue aplicado por los valores por defecto, no se pierde.
+          # Si la línea ya lleva la marca del workflow o el elemento
+          # no está en ella, no se parchea.
+          m = re.search(r'ERROR at //([^:]+):(\d+):\d+: Duplicate item "([^"]+)" in list\.', texto)
+          if m:
+              archivo, item = m.group(1), m.group(3)
+              if os.path.isfile(archivo):
+                  lineas_archivo = open(archivo).read().splitlines()
+                  j = int(m.group(2)) - 1
+                  if 0 <= j < len(lineas_archivo) and ('"' + item + '"') in lineas_archivo[j] and 'workflow Dujani' not in lineas_archivo[j]:
+                      citados = re.findall(r'"([^"]+)"', lineas_archivo[j])
+                      if citados == [item] and ('+=' in lineas_archivo[j] or re.fullmatch(r'\s*"[^"]+",?\s*', lineas_archivo[j])):
+                          lineas_archivo[j] = '# ' + lineas_archivo[j] + '  # Neutralizada por el workflow Dujani: ' + item + ' ya viene en los valores por defecto de BUILDCONFIG (Duplicate item in list)'
+                      else:
+                          nueva = re.sub(r'"' + re.escape(item) + r'"\s*,\s*', '', lineas_archivo[j], count=1)
+                          if nueva == lineas_archivo[j]:
+                              nueva = re.sub(r',\s*"' + re.escape(item) + r'"', '', lineas_archivo[j], count=1)
+                          if nueva == lineas_archivo[j]:
+                              nueva = lineas_archivo[j].replace('"' + item + '"', '', 1)
+                          lineas_archivo[j] = nueva + '  # Elemento duplicado quitado por el workflow Dujani: ' + item + ' ya viene en los valores por defecto (Duplicate item in list)'
+                      with open(archivo, 'w') as f:
+                          f.write('\n'.join(lineas_archivo) + '\n')
+                      print(archivo + ' elemento duplicado ' + item + ' quitado de la lista línea ' + str(j + 1) + ' por Duplicate item in list')
+                      sys.exit(0)
           m = re.search(r'Value collision\..*?defaults contains "([A-Za-z_][A-Za-z0-9_]*)".*?See //[^:]+:\d+:\d+: defined here\..*?See (//[^:]+):\d+:\d+: defined here\.', texto, re.S)
           if m:
               variable, archivo = m.group(1), m.group(2)[2:]
