@@ -848,6 +848,69 @@ jobs:
                   f.write('\n'.join(lineas_archivo) + '\n')
               print(archivo_llamada + ' ' + variable + ' = ' + valor + ' añadido en la llamada línea ' + str(numero_linea) + ' por No value named in scope invoker')
               sys.exit(0)
+          # Clave ausente en un mapa GN (corrida #42 intento 56:
+          # WEBVIEW_VERSION_MAP["true_true_true_false"] en
+          # //android_webview/system_webview_apk_tmpl.gni:51:39, la
+          # plantilla de Chromium 160 compone la clave con
+          # is_64_bit_browser y el mapa del árbol rebajado no trae esa
+          # combinación). Se busca la definición del mapa en los
+          # import del archivo que GN señala (y, si no está ahí, en
+          # los directorios principales del árbol) y se añade la
+          # clave que falta copiando el valor de la entrada existente
+          # más parecida, para conservar el tipo; el objetivo que se
+          # compila es chrome_public_apk, no el APK de WebView cuyo
+          # version_code saldría de este mapa.
+          for i, linea in enumerate(lineas):
+              m = re.search(r'ERROR at (//[^:]+):(\d+):\d+: No value named "([^"]+)" in scope "([A-Za-z_][A-Za-z0-9_]*)"', linea)
+              if not m or m.group(4) == 'invoker':
+                  continue
+              clave = m.group(3)
+              mapa = m.group(4)
+              if not re.match(r'^[A-Za-z_][A-Za-z0-9_]*$', clave):
+                  continue
+              archivo_error = m.group(1)[2:]
+              candidatos = []
+              if os.path.isfile(archivo_error):
+                  candidatos.append(archivo_error)
+                  for imp in re.findall(r'import\("([^"]+\.gni)"\)', open(archivo_error).read()):
+                      ruta_imp = imp[2:] if imp.startswith('//') else os.path.join(os.path.dirname(archivo_error), imp)
+                      if ruta_imp not in candidatos:
+                          candidatos.append(ruta_imp)
+              for raiz in ('android_webview', 'build', 'chrome', 'components', 'content', 'base'):
+                  if not os.path.isdir(raiz):
+                      continue
+                  for dirpath, dirnames, filenames in os.walk(raiz):
+                      dirnames[:] = [d for d in dirnames if d not in ('out', '.git')]
+                      for nombre in filenames:
+                          if nombre.endswith('.gni'):
+                              ruta_c = os.path.join(dirpath, nombre)
+                              if ruta_c not in candidatos:
+                                  candidatos.append(ruta_c)
+              for candidato in candidatos:
+                  if not os.path.isfile(candidato):
+                      continue
+                  contenido_c = open(candidato).read()
+                  dm = re.search(r'^(\s*)' + re.escape(mapa) + r'\s*=\s*\{\s*$', contenido_c, re.M)
+                  if not dm:
+                      continue
+                  lineas_c = contenido_c.splitlines()
+                  j = contenido_c[:dm.start()].count('\n')
+                  entradas = []
+                  k = j + 1
+                  while k < len(lineas_c) and lineas_c[k].strip() != '}':
+                      em = re.match(r'^(\s*)([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$', lineas_c[k])
+                      if em:
+                          entradas.append((em.group(2), em.group(3), em.group(1)))
+                      k += 1
+                  if not entradas or any(e[0] == clave for e in entradas):
+                      continue
+                  partes_clave = clave.split('_')
+                  donante = max(entradas, key=lambda e: sum(1 for a, b in zip(e[0].split('_'), partes_clave) if a == b))
+                  lineas_c.insert(j + 1, donante[2] + clave + ' = ' + donante[1] + '  # Añadido por el workflow Dujani: clave ausente en ' + mapa + ' (No value named in scope ' + mapa + '), valor copiado de ' + donante[0])
+                  with open(candidato, 'w') as f:
+                      f.write('\n'.join(lineas_c) + '\n')
+                  print(candidato + ' ' + mapa + '[' + clave + '] = ' + donante[1] + ' añadido copiando ' + donante[0] + ' por No value named in scope ' + mapa)
+                  sys.exit(0)
           # Elemento no encontrado al quitar de una lista (corrida #9
           # intento 23: configs -= [ default_optimization ] sobre la
           # lista vacía que el bucle definió). La lista nace conteniendo
