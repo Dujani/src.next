@@ -533,6 +533,55 @@ jobs:
                           f.write(nuevo)
                       print(archivo + ' ' + variable + ' redefinida a ' + valor + ' por This is not a string')
                       sys.exit(0)
+          # Aserción de plataforma imposible en Android (corrida #29
+          # intento 93: «Assertion failed» en
+          # //components/guest_view/renderer/BUILD.gn:9:1 sobre
+          # assert(!is_android && !is_ios), incluido desde
+          # //extensions/shell/BUILD.gn:46:5 con la dependencia
+          # "//components/guest_view/renderer", tras 92 parches; la
+          # corrección de la #28 sí funcionó: Unable to load
+          # components/cast_channel/BUILD.gn no volvió a aparecer).
+          # is_android vale true porque target_os es android y no se
+          # puede falsear sin romper todo el árbol: ese objetivo no es
+          # para Android y el overlay viejo lo pide sin guarda. Se
+          # neutraliza solo la línea de dependencia que GN señala como
+          # «which caused the file to be included» en el archivo que
+          # incluye, si su etiqueta apunta al directorio del assert;
+          # si la compilación lo necesita de verdad, el fallo saldrá
+          # ahí y se corregirá entonces. Sin esa línea exacta o sin
+          # etiqueta coincidente no se inventa nada.
+          for i, linea in enumerate(lineas):
+              m = re.search(r'ERROR at (//[^:]+):(\d+):\d+: Assertion failed', linea)
+              if not m or i + 1 >= len(lineas):
+                  continue
+              codigo = lineas[i + 1].strip()
+              ma = re.match(r'assert\(\s*!is_android\b.*\)\s*$', codigo)
+              if not ma:
+                  continue
+              directorio = os.path.dirname(m.group(1)[2:])
+              llamada = None
+              for linea2 in lineas[i + 1:i + 10]:
+                  mc = re.search(r'See (//[^:]+):(\d+):\d+: which caused the file to be included', linea2)
+                  if mc:
+                      llamada = (mc.group(1)[2:], int(mc.group(2)))
+                      break
+              if not llamada or not os.path.isfile(llamada[0]):
+                  continue
+              archivo_llamada, numero_linea = llamada
+              lineas_archivo = open(archivo_llamada).read().splitlines()
+              j = numero_linea - 1
+              if not (0 <= j < len(lineas_archivo)):
+                  continue
+              if 'Neutralizada por el workflow Dujani' in lineas_archivo[j]:
+                  continue
+              etiqueta = re.search(r'"//(' + re.escape(directorio) + r')(?::[A-Za-z0-9_.-]+)?"', lineas_archivo[j])
+              if not etiqueta:
+                  continue
+              lineas_archivo[j] = '# ' + lineas_archivo[j] + '  # Neutralizada por el workflow Dujani: dependencia no Android, assert en ' + m.group(1)[2:] + ' línea ' + m.group(2)
+              with open(archivo_llamada, 'w') as f:
+                  f.write('\n'.join(lineas_archivo) + '\n')
+              print(archivo_llamada + ' dependencia //' + directorio + ' neutralizada línea ' + str(j + 1) + ' por Assertion failed de plataforma en ' + m.group(1)[2:] + ':' + m.group(2))
+              sys.exit(0)
           # Aserción fallida sobre una bandera (corrida #27 intento 88:
           # «Assertion failed» en
           # //components/guest_view/browser/BUILD.gn:8:1 sobre
