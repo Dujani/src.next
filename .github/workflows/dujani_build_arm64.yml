@@ -1058,7 +1058,7 @@ jobs:
                       # no existe en este árbol, se usa component() como
                       # adaptación declarada en el registro, excluyendo las
                       # variables rs_* de Rust.
-                      if funcion in ('nocompile_test', 'generate_event_interfaces'):
+                      if funcion in ('nocompile_test', 'generate_event_interfaces') or funcion.endswith('_test_apk_tmpl'):
                           # Corrida #16: pruebas que no deben compilar,
                           # plantilla ausente del árbol 132. Definición
                           # vacía declarada del workflow, sin objetivo,
@@ -1071,13 +1071,30 @@ jobs:
                           # y las dependencias resuelvan, sin generar nada;
                           # si la compilación necesita lo generado, el fallo
                           # saldrá ahí y se corregirá entonces.
+                          # Corrida #35 intento 218 tras 217 parches:
+                          # chrome_public_test_apk_tmpl en
+                          # //chrome/test/android/BUILD.gn:108:1 sobre
+                          # chrome_public_test_apk_tmpl("chrome_java_test_wpr_tests"),
+                          # incluida vía
+                          # //build/config/android/internal_rules.gni:171:21;
+                          # la corrección de la #34 sí funcionó: el assert
+                          # de plataforma positiva neutralizó dependencias
+                          # //chrome/browser en los intentos 216 y 217
+                          # (assert(is_chromeos) en
+                          # chrome/browser/BUILD.gn:7552) y el bucle siguió
+                          # hasta el 217. Una plantilla *_test_apk_tmpl es
+                          # de APK de pruebas, fuera de chrome_public_apk:
+                          # se define como group declarado igual que
+                          # generate_event_interfaces, para que el objetivo
+                          # exista y las dependencias resuelvan sin
+                          # construir la APK de pruebas.
                           contenido_uso = open(archivo).read()
                           destino = None
                           for imp in re.findall(r'import\("//([^"]+\.gni)"\)', contenido_uso):
                               if os.path.isfile(imp) and 'creado vacío por el workflow Dujani' in open(imp).read():
                                   destino = imp
                                   break
-                          if funcion == 'generate_event_interfaces':
+                          if funcion == 'generate_event_interfaces' or funcion.endswith('_test_apk_tmpl'):
                               definicion = ('# Definición declarada por el workflow Dujani: ' + funcion + ' no existe en este árbol; plantilla group sin generación para que el objetivo exista.\n'
                                             'template("' + funcion + '") {\n'
                                             '  group(target_name) {\n'
