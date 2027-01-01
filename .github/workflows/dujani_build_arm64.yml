@@ -231,7 +231,7 @@ jobs:
           # que el bucle define la variable en falso dentro del archivo que
           # la pregunta, en la copia del runner, y reintenta gn gen hasta
           # 60 veces, imprimiendo cada archivo y variable parcheados.
-          for intento in $(seq 1 200); do
+          for intento in $(seq 1 400); do
             if gn gen out/Release > /tmp/gn-gen.log 2>&1; then
               cat /tmp/gn-gen.log
               echo "gn gen correcto en el intento $intento."
@@ -649,11 +649,34 @@ jobs:
           # asigna a deps/sources o el nombre suena a lista, falso si
           # no. No se toca la plantilla.
           for i, linea in enumerate(lineas):
-              m = re.search(r'ERROR at (//[^:]+):\d+:\d+: No value named "([A-Za-z_][A-Za-z0-9_]*)" in scope "invoker"', linea)
+              m = re.search(r'ERROR at (//[^:]+):(\d+):\d+: No value named "([A-Za-z_][A-Za-z0-9_]*)" in scope "invoker"', linea)
               if not m:
                   continue
-              variable = m.group(2)
+              variable = m.group(3)
               codigo = lineas[i + 1] if i + 1 < len(lineas) else ''
+              # Lectura booleana sin guarda (corrida #32 intentos
+              # 146-200: if (invoker.include_64_bit_webview) en
+              # chrome/android/BUILD.gn:3754, llamada
+              # monochrome_public_bundle línea 3865): añadir el
+              # argumento a la llamada oscila, porque en otra
+              # evaluación de la misma llamada la plantilla no lo
+              # consume, GN marca la asignación sin efecto, la vía
+              # alterna la neutraliza y vuelve el No value, hasta
+              # agotar los 200 intentos. Se protege la lectura en la
+              # plantilla con defined(...) && ..., que equivale a
+              # falso cuando la llamada no lo pasa, sin tocar la
+              # llamada.
+              if re.search(r'\bif\s*\(\s*invoker\.' + re.escape(variable) + r'\s*\)', codigo):
+                  archivo_plantilla = m.group(1)[2:]
+                  if os.path.isfile(archivo_plantilla):
+                      lineas_plantilla = open(archivo_plantilla).read().splitlines()
+                      j = int(m.group(2)) - 1
+                      if 0 <= j < len(lineas_plantilla) and ('invoker.' + variable) in lineas_plantilla[j] and ('defined(invoker.' + variable + ')') not in lineas_plantilla[j]:
+                          lineas_plantilla[j] = lineas_plantilla[j].replace('invoker.' + variable, '(defined(invoker.' + variable + ') && invoker.' + variable + ')', 1) + '  # Lectura protegida por el workflow Dujani: la llamada no pasa invoker.' + variable + ' (No value named in scope invoker)'
+                          with open(archivo_plantilla, 'w') as f:
+                              f.write('\n'.join(lineas_plantilla) + '\n')
+                          print(archivo_plantilla + ' lectura invoker.' + variable + ' protegida con defined() línea ' + str(j + 1) + ' por No value named in scope invoker')
+                          sys.exit(0)
               llamada = None
               for linea2 in lineas[i + 1:i + 8]:
                   mc = re.search(r'See (//[^:]+):(\d+):\d+: whence it was called', linea2)
@@ -1081,8 +1104,20 @@ jobs:
               exit 1
             fi
             echo "Parche GN aplicado por el bucle: $parche (intento $intento)"
-            if [ "$intento" -eq 200 ]; then
-              echo "::error::gn gen siguió fallando tras 200 intentos de parche."
+            # Anti-oscilación (corrida #32: el mismo parche de
+            # include_64_bit_webview se repitió decenas de veces
+            # alternando con su neutralización hasta agotar el
+            # límite): si el texto exacto de un parche se repite más
+            # de 4 veces, el bucle está oscilando y se detiene con
+            # ese parche nombrado en vez de quemar el resto.
+            echo "$parche" >> /tmp/gn-parches-aplicados.txt
+            repeticiones=$(grep -Fxc "$parche" /tmp/gn-parches-aplicados.txt || true)
+            if [ "$repeticiones" -gt 4 ]; then
+              echo "::error::gn gen oscila: el parche «$parche» se repitió $repeticiones veces (intento $intento)."
+              exit 1
+            fi
+            if [ "$intento" -eq 400 ]; then
+              echo "::error::gn gen siguió fallando tras 400 intentos de parche."
               exit 1
             fi
           done
