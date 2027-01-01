@@ -126,7 +126,7 @@ jobs:
               # Chromium 160.0.8195.60 fija e51f1d7dbd113aa01ddfb30890c8a89b11fcd96c.
               # Esta compilación no es oficial (is_official_build=false),
               # así que se compila sin PGO de builtins.
-              "custom_vars": {"checkout_v8_builtins_pgo_profiles": False},
+              "custom_vars": {"checkout_pgo_profiles": False, "checkout_v8_builtins_pgo_profiles": False},
             },
           ]
           target_os = ["android"]
@@ -143,7 +143,15 @@ jobs:
 
       - name: Copiar los archivos Kiwi rebajados encima de Chromium
         run: |
+          # Corrida #41: el DEPS raíz del overlay (base Chromium 132 de la
+          # rama chromium, no de la rama kiwi) pisaba el DEPS de Chromium
+          # 160.0.8195.60 y sus hooks ya no coinciden con los scripts 160:
+          # configure_reclient_cfgs.py murió con exit 2 por el argumento
+          # --reproxy_cfg_template, que la versión 160 ya no acepta. El
+          # DEPS raíz que manda es el de Chromium 160 (gclient sync ya se
+          # hizo con él); los DEPS anidados del overlay sí se copian.
           rsync -a \
+            --exclude='/DEPS' \
             --exclude='.git' \
             --exclude='.github' \
             --exclude='.build' \
