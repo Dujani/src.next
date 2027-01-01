@@ -784,7 +784,16 @@ jobs:
                               if balance <= 0:
                                   break
                           marca = sangria + 'not_needed([ "' + variable + '" ])  # Declarada por el workflow Dujani: asignación sin efecto en este ámbito'
-                          if marca not in lineas_archivo:
+                          # Corrida #31 intento 128: la misma variable
+                          # (android_test_apk_name) sin efecto en otro
+                          # ámbito del mismo archivo (línea 3559, tras
+                          # el not_needed del intento 123 en otro
+                          # ámbito): la marca idéntica ya existía en el
+                          # archivo y el bucle no insertaba la segunda,
+                          # cayendo a mixed_component donde ya estaba.
+                          # Solo cuenta como ya puesta si está justo
+                          # tras esta asignación, en este ámbito.
+                          if not (k < len(lineas_archivo) and lineas_archivo[k] == marca):
                               lineas_archivo.insert(k, marca)
                               with open(archivo_error, 'w') as f:
                                   f.write('\n'.join(lineas_archivo) + '\n')
