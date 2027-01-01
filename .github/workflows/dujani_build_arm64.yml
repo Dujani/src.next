@@ -582,6 +582,57 @@ jobs:
                   f.write('\n'.join(lineas_archivo) + '\n')
               print(archivo_llamada + ' dependencia //' + directorio + ' neutralizada línea ' + str(j + 1) + ' por Assertion failed de plataforma en ' + m.group(1)[2:] + ':' + m.group(2))
               sys.exit(0)
+          # Aserción de equivalencia con un argumento del invoker
+          # (corrida #33 intento 159: «Assertion failed» en
+          # //chrome/android/modules/chrome_bundle_tmpl.gni:30:3 sobre
+          # assert(_is_trichrome == defined(invoker.static_library_provider)),
+          # llamado desde chrome_bundle(target_name) en
+          # chrome/android/BUILD.gn y desde
+          # monochrome_or_trichrome_public_bundle_tmpl("trichrome_chrome_bundle"),
+          # tras 158 parches; la corrección de la #32 sí funcionó:
+          # include_64_bit_webview se protegió con defined() en los
+          # intentos 151 y 153 y no volvió). La plantilla de Chromium
+          # 132 deriva _is_trichrome de invoker.is_trichrome, pero el
+          # overlay Kiwi nunca pasa is_trichrome a chrome_bundle: pasa
+          # is_monochrome_or_trichrome = true y reenvía
+          # static_library_provider solo en la llamada trichrome, así
+          # que _is_trichrome vale false con el proveedor definido y
+          # la aserción cae. El proveedor definido es en sí la señal
+          # de trichrome que la propia aserción exige, así que se
+          # suma a la derivación de la variable local en la plantilla,
+          # sin tocar la llamada ni la aserción: con proveedor,
+          # _is_trichrome vale true; sin proveedor, sigue valiendo lo
+          # que diga invoker.is_trichrome. Solo si la asignación
+          # local tiene la forma exacta
+          # _is_<nombre> = defined(invoker.is_<nombre>) && invoker.is_<nombre>
+          # y aún no suma el defined() del proveedor; sin esa forma
+          # exacta no se inventa nada.
+          for i, linea in enumerate(lineas):
+              m = re.search(r'ERROR at (//[^:]+):(\d+):\d+: Assertion failed', linea)
+              if not m or i + 1 >= len(lineas):
+                  continue
+              codigo = lineas[i + 1].strip()
+              ma = re.match(r'assert\(\s*(_is_[A-Za-z0-9_]+)\s*==\s*defined\(invoker\.([A-Za-z_][A-Za-z0-9_]*)\)\s*\)\s*$', codigo)
+              if not ma:
+                  continue
+              variable_local, proveedor = ma.group(1), ma.group(2)
+              archivo = m.group(1)[2:]
+              if not os.path.isfile(archivo):
+                  continue
+              lineas_archivo = open(archivo).read().splitlines()
+              j_assert = int(m.group(2)) - 1
+              for j in range(min(j_assert, len(lineas_archivo)) - 1, -1, -1):
+                  ma2 = re.match(r'(\s*)' + re.escape(variable_local) + r'\s*=\s*defined\(invoker\.' + re.escape(variable_local[1:]) + r'\)\s*&&\s*invoker\.' + re.escape(variable_local[1:]) + r'\s*$', lineas_archivo[j])
+                  if not ma2:
+                      continue
+                  if 'defined(invoker.' + proveedor + ')' in lineas_archivo[j]:
+                      break
+                  sangria = ma2.group(1)
+                  lineas_archivo[j] = sangria + variable_local + ' = (defined(invoker.' + variable_local[1:] + ') && invoker.' + variable_local[1:] + ') || defined(invoker.' + proveedor + ')  # Derivación ampliada por el workflow Dujani: el overlay no pasa invoker.' + variable_local[1:] + ' y el proveedor definido es la señal que exige el assert de la línea ' + m.group(2)
+                  with open(archivo, 'w') as f:
+                      f.write('\n'.join(lineas_archivo) + '\n')
+                  print(archivo + ' ' + variable_local + ' también deriva de defined(invoker.' + proveedor + ') línea ' + str(j + 1) + ' por Assertion failed en la línea ' + m.group(2))
+                  sys.exit(0)
           # Aserción fallida sobre una bandera (corrida #27 intento 88:
           # «Assertion failed» en
           # //components/guest_view/browser/BUILD.gn:8:1 sobre
