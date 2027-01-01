@@ -1108,7 +1108,7 @@ jobs:
                       # no existe en este árbol, se usa component() como
                       # adaptación declarada en el registro, excluyendo las
                       # variables rs_* de Rust.
-                      if funcion in ('nocompile_test', 'generate_event_interfaces') or funcion.endswith('_test_apk_tmpl'):
+                      if funcion in ('nocompile_test', 'generate_event_interfaces', 'polymer_modulizer', 'js_modulizer') or funcion.endswith('_test_apk_tmpl'):
                           # Corrida #16: pruebas que no deben compilar,
                           # plantilla ausente del árbol 132. Definición
                           # vacía declarada del workflow, sin objetivo,
@@ -1138,13 +1138,52 @@ jobs:
                           # generate_event_interfaces, para que el objetivo
                           # exista y las dependencias resuelvan sin
                           # construir la APK de pruebas.
+                          # Corrida #38 intento 243 tras 242 parches:
+                          # ERROR at
+                          # //ui/webui/resources/cr_elements/BUILD.gn:347:3:
+                          # Unknown function sobre
+                          # polymer_modulizer("action_link_css"), incluido
+                          # vía //content/browser/resources/media/BUILD.gn:25:5
+                          # dep "//ui/webui/resources/cr_elements:build_ts";
+                          # el registro imprimió «Plantilla
+                          # polymer_modulizer definida en: ningún .gni del
+                          # árbol» y cerró «gn gen falló por una causa
+                          # distinta a una variable no definida parcheable
+                          # (intento 243)». La corrección de la #37 sí
+                          # funcionó: intento 240 import de
+                          # build/dujani_plantillas.gni con definición group
+                          # declarada de js_type_check y el bucle siguió
+                          # hasta el 242. Causa raíz: cr_elements importa
+                          # //tools/polymer/polymer.gni (línea 10) y
+                          # //ui/webui/resources/tools/js_modulizer.gni
+                          # (línea 13), pero el propio bucle creó ambos
+                          # vacíos en los intentos 230 y 233 por Unable to
+                          # load, así que ninguno define polymer_modulizer.
+                          # Es WebUI de escritorio arrastrada por la dep
+                          # build_ts, fuera de chrome_public_apk Android:
+                          # polymer_modulizer y su hermana js_modulizer se
+                          # definen como group declarado igual que
+                          # generate_event_interfaces, para que el objetivo
+                          # exista y las dependencias resuelvan sin generar
+                          # los .m.js de Polymer; si la compilación
+                          # necesita lo generado, el fallo saldrá ahí y se
+                          # corregirá entonces. La definición va al .gni
+                          # vacío preferido de cada plantilla
+                          # (polymer.gni / js_modulizer.gni) para no
+                          # duplicarla en dos archivos que un mismo
+                          # BUILD.gn importe a la vez.
                           contenido_uso = open(archivo).read()
                           destino = None
+                          preferido = {'polymer_modulizer': 'polymer.gni',
+                                       'js_modulizer': 'js_modulizer.gni'}.get(funcion)
                           for imp in re.findall(r'import\("//([^"]+\.gni)"\)', contenido_uso):
                               if os.path.isfile(imp) and 'creado vacío por el workflow Dujani' in open(imp).read():
-                                  destino = imp
-                                  break
-                          if funcion == 'generate_event_interfaces' or funcion.endswith('_test_apk_tmpl'):
+                                  if preferido and os.path.basename(imp) == preferido:
+                                      destino = imp
+                                      break
+                                  if not destino:
+                                      destino = imp
+                          if funcion in ('generate_event_interfaces', 'polymer_modulizer', 'js_modulizer') or funcion.endswith('_test_apk_tmpl'):
                               definicion = ('# Definición declarada por el workflow Dujani: ' + funcion + ' no existe en este árbol; plantilla group sin generación para que el objetivo exista.\n'
                                             'template("' + funcion + '") {\n'
                                             '  group(target_name) {\n'
@@ -1172,8 +1211,9 @@ jobs:
                           if not os.path.isfile(destino) or ('template("' + funcion + '")') not in open(destino).read():
                               with open(destino, 'a') as f:
                                   f.write(definicion)
-                          with open(archivo, 'w') as f:
-                              f.write('import("//build/dujani_plantillas.gni")  # Añadido por el workflow Dujani: definición vacía declarada de ' + funcion + '\n' + contenido_uso)
+                          if 'import("//build/dujani_plantillas.gni")' not in contenido_uso:
+                              with open(archivo, 'w') as f:
+                                  f.write('import("//build/dujani_plantillas.gni")  # Añadido por el workflow Dujani: definición vacía declarada de ' + funcion + '\n' + contenido_uso)
                           print(archivo + ' import de ' + destino + ' con definición declarada de ' + funcion)
                           sys.exit(0)
                       if funcion != 'mixed_component':
