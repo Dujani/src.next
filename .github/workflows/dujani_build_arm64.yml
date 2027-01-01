@@ -9,9 +9,9 @@
 # Cómo compila este workflow (la misma combinación que hacía el buildbot):
 #   1. La rama "kiwi" contiene solo los archivos modificados por Kiwi sobre una
 #      base antigua; la rama "chromium" contiene esos mismos archivos en su
-#      versión Chromium 132.0.6834.83. Se rebaja "kiwi" encima de "chromium"
+#      versión Chromium 132.0.6834.83 (overlay histórico); el árbol completo que se descarga es Chromium 160.0.8195.60. Se rebaja "kiwi" encima de "chromium"
 #      (igual que hacía rebase_kiwi_on_top_of_chromium.yml del autor).
-#   2. Se descarga el árbol COMPLETO de Chromium 132.0.6834.83 desde la fuente
+#   2. Se descarga el árbol COMPLETO de Chromium 160.0.8195.60 (Early Stable 160, la 160 más actual) desde la fuente
 #      oficial de Chromium (ninguna rama de este repo es el árbol completo).
 #   3. Se copian los archivos Kiwi ya rebajados encima del árbol completo.
 #   4. Se compila chrome_public_apk solo para arm64 con GN + ninja.
@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     env:
-      CHROMIUM_TAG: '132.0.6834.83'
+      CHROMIUM_TAG: '160.0.8195.60'
       CCACHE_DIR: /home/runner/.ccache
       CCACHE_MAXSIZE: 5G
       DEPOT_TOOLS_UPDATE: '0'
@@ -105,11 +105,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /home/runner/.ccache
-          key: kiwi-arm64-chromium132-${{ github.run_id }}
+          key: kiwi-arm64-chromium160-${{ github.run_id }}
           restore-keys: |
-            kiwi-arm64-chromium132-
+            kiwi-arm64-chromium160-
 
-      - name: Descargar Chromium completo 132.0.6834.83 (fuente oficial, shallow)
+      - name: Descargar Chromium completo 160.0.8195.60 (fuente oficial, shallow)
         run: |
           mkdir -p chromium
           cat > chromium/.gclient <<'EOF'
@@ -192,8 +192,8 @@ jobs:
           symbol_level = 0
           exclude_unwind_tables = false
           use_unofficial_version_number = false
-          android_default_version_code = "733700004"
-          android_default_version_name = "137.0.7337.0"
+          android_default_version_code = "819506004"
+          android_default_version_name = "160.0.8195.60"
           chrome_public_manifest_package = "com.dujani.kiwi"
           android_keystore_name = "dev"
           android_keystore_password = "public_password"
@@ -328,7 +328,7 @@ jobs:
                       # Es cadena, nunca false: valor real de los .gni del
                       # árbol o el mismo android_default_version_code /
                       # android_default_version_name de args.gn
-                      # (137.0.7337.0 arm64), para no inventar otro código.
+                      # (160.0.8195.60 arm64), para no inventar otro código.
                       import subprocess as sp
                       salida = sp.run(['grep', '-rhoE', '--include=*.gni',
                                        variable + ' = "[^"]*"', '.'],
@@ -337,9 +337,9 @@ jobs:
                       if vals:
                           valor = vals[0]
                       elif variable.endswith('_version_name'):
-                          valor = '"137.0.7337.0"'
+                          valor = '"160.0.8195.60"'
                       else:
-                          valor = '"733700004"'
+                          valor = '"819506004"'
                       print(variable + ' versión usada: ' + valor, file=sys.stderr)
                   elif ('+= ' + variable) in codigo or variable == 'configs' or any(seg in variable for seg in ('_sources', '_java_sources', '_deps', '_configs', '_flags', '_dirs', '_descs', '_targets')) or re.search(r'\brebase_path\(\s*' + re.escape(variable) + r'\b', codigo) or re.search(r'\b(sources|deps|configs|visibility|public_deps|data)\s*\+=.*\b' + re.escape(variable) + r'\b', codigo):
                       valor = '[]'
@@ -494,7 +494,7 @@ jobs:
           # intento 79). Red de seguridad: en los archivos llamantes
           # que GN señala se busca la definición en falso del bucle de
           # una variable *_version_code/*_version_name y se reescribe a
-          # la cadena de args.gn (733700004 / 137.0.7337.0); si el lado
+          # la cadena de args.gn (819506004 / 160.0.8195.60); si el lado
           # derecho del error es directamente una variable definida en
           # falso por el bucle en ese archivo, también se reescribe a
           # cadena vacía o a la de versión según su nombre. Sin
@@ -519,9 +519,9 @@ jobs:
                   for dm in re.finditer(r'^([A-Za-z_][A-Za-z0-9_]*) = false', contenido, re.M):
                       variable = dm.group(1)
                       if variable.endswith('_version_code'):
-                          valor = '"733700004"'
+                          valor = '"819506004"'
                       elif variable.endswith('_version_name'):
-                          valor = '"137.0.7337.0"'
+                          valor = '"160.0.8195.60"'
                       elif mm_rhs and variable == mm_rhs.group(1):
                           valor = '""'
                       else:
@@ -797,9 +797,9 @@ jobs:
                   continue
               lhs = re.match(r'\s*([A-Za-z_][A-Za-z0-9_]*)\s*\+?=', codigo)
               if variable.endswith('_version_code'):
-                  valor = '"733700004"'
+                  valor = '"819506004"'
               elif variable.endswith('_version_name'):
-                  valor = '"137.0.7337.0"'
+                  valor = '"160.0.8195.60"'
               elif (lhs and lhs.group(1) in ('deps', 'sources', 'configs', 'visibility')) or variable.endswith(('_targets', '_deps', '_sources', '_java_sources', '_configs', '_flags', '_dirs', '_descs')):
                   valor = '[]'
               else:
@@ -979,7 +979,7 @@ jobs:
                       f.write(archivo + ' ' + variable + '\n')
                   print(archivo + ' ' + variable + ' de archivo quitada (' + ', '.join(cambios) + ')')
                   sys.exit(0)
-          # Archivo .gni importado que ya no existe en Chromium 132
+          # Archivo .gni importado que ya no existe en Chromium 160
           # (corrida #5: build/config/chromecast_build.gni desde
           # //base/BUILD.gn): se crea vacío en la copia del runner y las
           # variables que debiera definir las irá definiendo en falso el
@@ -990,15 +990,15 @@ jobs:
               if not os.path.isfile(archivo):
                   os.makedirs(os.path.dirname(archivo) or '.', exist_ok=True)
                   with open(archivo, 'w') as f:
-                      f.write('# Archivo creado vacío por el workflow Dujani: el overlay Kiwi lo importa y ya no existe en Chromium 132.\n')
+                      f.write('# Archivo creado vacío por el workflow Dujani: el overlay Kiwi lo importa y ya no existe en Chromium 160.\n')
                   print(archivo + ' (archivo .gni creado vacío)')
                   sys.exit(0)
-          # BUILD.gn de un objetivo que ya no existe en Chromium 132
+          # BUILD.gn de un objetivo que ya no existe en Chromium 160
           # (corrida #28 intento 88: «Unable to load
           # ".../src/components/cast_channel/BUILD.gn"» sobre
           # "//components/cast_channel:unit_tests" en
           # //components/BUILD.gn:329:7; el overlay viejo referencia un
-          # directorio que el árbol 132 ya no trae). Se crea ese
+          # directorio que el árbol 160 ya no trae). Se crea ese
           # BUILD.gn con el objetivo pedido como group vacío declarado,
           # para que la etiqueta resuelva sin inventar código; si la
           # compilación necesita lo real, el fallo saldrá ahí y se
@@ -1014,7 +1014,7 @@ jobs:
                       objetivo = etiqueta.group(1)
                   os.makedirs(os.path.dirname(archivo) or '.', exist_ok=True)
                   with open(archivo, 'w') as f:
-                      f.write('# Archivo creado por el workflow Dujani: el overlay Kiwi referencia este objetivo y el directorio ya no existe en Chromium 132; group vacío declarado, sin código inventado.\n')
+                      f.write('# Archivo creado por el workflow Dujani: el overlay Kiwi referencia este objetivo y el directorio ya no existe en Chromium 160; group vacío declarado, sin código inventado.\n')
                       f.write('group("' + objetivo + '") {\n}\n')
                   print(archivo + ' group vacío declarado ' + objetivo + ' por Unable to load BUILD.gn')
                   sys.exit(0)
@@ -1029,7 +1029,7 @@ jobs:
           # tras 118 parches; la corrección de la #29 sí funcionó: la
           # aserción de plataforma guest_view/renderer se neutralizó y
           # el bucle siguió hasta el intento 118). El overlay viejo
-          # referencia .aar de android_deps que Chromium 132 ya no trae
+          # referencia .aar de android_deps que Chromium 160 ya no trae
           # (pasaron a androidx) y update_android_aar_prebuilts hace que
           # aar.py los lea ya en gn gen. Se crea un .aar/.jar vacío
           # declarado en la ruta exacta que falta (zip válido con
@@ -1076,7 +1076,7 @@ jobs:
                       print(ruta + ' placeholder vacío declarado creado por FileNotFoundError en exec_script')
                   sys.exit(0)
           # Función o plantilla desconocida (corrida #6: generate_jni en
-          # //net/BUILD.gn:2484): se busca en el árbol Chromium 132 dónde
+          # //net/BUILD.gn:2484): se busca en el árbol Chromium 160 dónde
           # está definida la plantilla y, si aparece en un .gni, se
           # antepone ese import al archivo que la usa. Si no aparece en
           # ninguna parte, no se inventa sustituto y el bucle se detiene.
@@ -1110,7 +1110,7 @@ jobs:
                       # variables rs_* de Rust.
                       if funcion in ('nocompile_test', 'generate_event_interfaces', 'polymer_modulizer', 'js_modulizer') or funcion.endswith('_test_apk_tmpl'):
                           # Corrida #16: pruebas que no deben compilar,
-                          # plantilla ausente del árbol 132. Definición
+                          # plantilla ausente del árbol 160. Definición
                           # vacía declarada del workflow, sin objetivo,
                           # consumiendo todo lo que el bloque pase.
                           # Corrida #24 intento 76: generate_event_interfaces
