@@ -119,7 +119,14 @@ jobs:
               "url": "https://chromium.googlesource.com/chromium/src.git",
               "managed": False,
               "custom_deps": {},
-              "custom_vars": {},
+              # Sin perfiles PGO de builtins de V8: en la corrida #40 el
+              # hook download_profiles.py --check-v8-revision falló porque
+              # los perfiles publicados se generaron para la revisión V8
+              # 0270a46d728e10b4a1c09f079da0fcf6b4bd2ff8 y el DEPS de
+              # Chromium 160.0.8195.60 fija e51f1d7dbd113aa01ddfb30890c8a89b11fcd96c.
+              # Esta compilación no es oficial (is_official_build=false),
+              # así que se compila sin PGO de builtins.
+              "custom_vars": {"checkout_v8_builtins_pgo_profiles": False},
             },
           ]
           target_os = ["android"]
@@ -164,6 +171,28 @@ jobs:
       - name: Ejecutar hooks de gclient (toolchain, SDK/NDK, clang)
         working-directory: chromium
         run: |
+          # Corrida #40: el hook de perfiles PGO de builtins de V8 murió
+          # con exit 5 por --check-v8-revision (perfiles para V8
+          # 0270a46d728e10b4a1c09f079da0fcf6b4bd2ff8, DEPS fija
+          # e51f1d7dbd113aa01ddfb30890c8a89b11fcd96c) y gclient abortó
+          # con exit 2 antes de descargar toolchain/SDK/NDK/clang. El
+          # .gclient ya desactiva checkout_v8_builtins_pgo_profiles; por
+          # si el hook siguiera presente en algún DEPS, se quita solo la
+          # comprobación de revisión, sin tocar ningún otro hook.
+          python3 - <<'PYEOF'
+          import os, re
+          for ruta in ('src/DEPS', 'src/v8/DEPS'):
+              if not os.path.isfile(ruta):
+                  print(ruta + ': no existe, nada que parchear')
+                  continue
+              texto = open(ruta).read()
+              nuevo, n = re.subn(r"""['"]--check-v8-revision['"]\s*,\s*""", '', texto)
+              if n == 0:
+                  nuevo, n = re.subn(r""",\s*['"]--check-v8-revision['"]""", '', texto)
+              if n:
+                  open(ruta, 'w').write(nuevo)
+              print(ruta + ': --check-v8-revision quitado x' + str(n))
+          PYEOF
           gclient runhooks
           df -h
 
@@ -213,6 +242,7 @@ jobs:
           enable_remoting = false
           rtc_use_h264 = false
           v8_use_external_startup_data = true
+          v8_builtins_profiling_log_file = ""
           update_android_aar_prebuilts = true
           enable_extensions = true
           enable_guest_view = true
