@@ -948,9 +948,34 @@ jobs:
                   codigo = lineas[i + 1]
                   mm = re.match(r'\s*([A-Za-z_][A-Za-z0-9_]*)\s*=', codigo)
                   destino = 'build/rust/mixed_component.gni'
-                  if not mm:
-                      continue
-                  variable = mm.group(1)
+                  if mm:
+                      variable = mm.group(1)
+                  else:
+                      # Corrida #49 intento 296: GN señala la línea del
+                      # valor ("//android_webview:system_webview_no_weblayer_apk"
+                      # en //chrome/android/BUILD.gn:2954:11), no la del
+                      # nombre, porque la asignación
+                      # shared_resources_allowlist_target empieza antes.
+                      # La variable sale del literal «You set the
+                      # variable "X" here» que GN imprime después.
+                      mv = None
+                      for k in range(i + 1, min(i + 8, len(lineas))):
+                          mv = re.search(r'You set the variable "([A-Za-z_][A-Za-z0-9_]*)" here', lineas[k])
+                          if mv:
+                              break
+                      if not mv:
+                          continue
+                      variable = mv.group(1)
+                  # Inicio real de la asignación: la línea señalada o,
+                  # si GN señaló el valor, la asignación de esa variable
+                  # más cercana hacia arriba en el mismo archivo.
+                  inicio_asignacion = int(m.group(2)) - 1
+                  if os.path.isfile(m.group(1)[2:]):
+                      lineas_previas = open(m.group(1)[2:]).read().splitlines()
+                      for k in range(min(inicio_asignacion, len(lineas_previas) - 1), max(-1, inicio_asignacion - 40), -1):
+                          if re.match(r'\s*' + re.escape(variable) + r'\s*[-+]?=', lineas_previas[k]):
+                              inicio_asignacion = k
+                              break
                   # Vía alterna (corrida #15: rs_deps repetido tras el
                   # not_needed en mixed_component, porque llega por
                   # testing/test.gni y jni_zero.gni): si el mismo
@@ -961,16 +986,20 @@ jobs:
                   if clave in intentados.splitlines():
                       archivo_error = m.group(1)[2:]
                       lineas_archivo = open(archivo_error).read().splitlines()
-                      j = int(m.group(2)) - 1
+                      j = inicio_asignacion
                       if 0 <= j < len(lineas_archivo) and not lineas_archivo[j].lstrip().startswith('#'):
                           balance = 0
                           k = j
                           while k < len(lineas_archivo):
                               balance += lineas_archivo[k].count('[') + lineas_archivo[k].count('(')
                               balance -= lineas_archivo[k].count(']') + lineas_archivo[k].count(')')
+                              termina = lineas_archivo[k].rstrip()
                               lineas_archivo[k] = '# ' + lineas_archivo[k] + '  # Neutralizada por el workflow Dujani: asignación sin efecto repetida, vía alterna'
                               k += 1
-                              if balance <= 0:
+                              # Corrida #49: la asignación puede partirse
+                              # tras el «=» (valor en la línea siguiente);
+                              # no cerrar hasta que la sentencia acabe.
+                              if balance <= 0 and not termina.endswith(('=', '+', '-', ',', '(', '[', '{')):
                                   break
                           with open(archivo_error, 'w') as f:
                               f.write('\n'.join(lineas_archivo) + '\n')
@@ -985,7 +1014,7 @@ jobs:
                   archivo_error = m.group(1)[2:]
                   if os.path.isfile(archivo_error) and not (os.path.isfile(destino) and 'not_needed(invoker' in open(destino).read() and variable.startswith('rs_')):
                       lineas_archivo = open(archivo_error).read().splitlines()
-                      j = int(m.group(2)) - 1
+                      j = inicio_asignacion
                       if 0 <= j < len(lineas_archivo):
                           sangria = re.match(r'\s*', lineas_archivo[j]).group(0)
                           balance = 0
@@ -993,8 +1022,11 @@ jobs:
                           while k < len(lineas_archivo):
                               balance += lineas_archivo[k].count('[') + lineas_archivo[k].count('(')
                               balance -= lineas_archivo[k].count(']') + lineas_archivo[k].count(')')
+                              termina = lineas_archivo[k].rstrip()
                               k += 1
-                              if balance <= 0:
+                              # Corrida #49: no insertar not_needed entre
+                              # el «=» y el valor de la línea siguiente.
+                              if balance <= 0 and not termina.endswith(('=', '+', '-', ',', '(', '[', '{')):
                                   break
                           marca = sangria + 'not_needed([ "' + variable + '" ])  # Declarada por el workflow Dujani: asignación sin efecto en este ámbito'
                           # Corrida #31 intento 128: la misma variable
