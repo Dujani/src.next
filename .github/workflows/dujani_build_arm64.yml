@@ -1107,6 +1107,56 @@ jobs:
                           f.write('\n'.join(lineas_archivo) + '\n')
                       print(archivo + ' elemento duplicado ' + item + ' quitado de la lista línea ' + str(j + 1) + ' por Duplicate item in list')
                       sys.exit(0)
+          # Dependencia directa de generate_jni en deps (corrida #45
+          # intento 116 tras 115 parches: «ERROR at
+          # //build/config/android/internal_rules.gni:356:11:
+          # Assertion failed» sobre
+          # assert(filter_exclude(filter_include([ _dep_label ],
+          # [ "*:*jni*" ]), ...), mensaje «Do not depend on
+          # generate_jni() target :chrome_test_util_jni directly in
+          # deps of //chrome/android:chrome_test_java; depend on
+          # //chrome/android:chrome_test_util_jni_java instead.»,
+          # vía internal_rules.gni:4355:5 write_build_config,
+          # rules.gni:2242:5 java_library_impl,
+          # //chrome/android/BUILD.gn:1501:1
+          # android_library("chrome_test_java"), incluido por
+          # //BUILD.gn:440:11 "//chrome/android:chrome_public_apk";
+          # cierre intento 116 exit 1. La corrección de la #44 sí
+          # funcionó: intento 115 quitó el elemento duplicado
+          # //build/config/android:lld_branch_target_hardening de
+          # chrome_common_shared_library.gni:95 y el bucle siguió al
+          # 116. Causa raíz: el overlay Kiwi viejo pone en deps la
+          # etiqueta generate_jni a secas y Chromium 160 exige
+          # depender de su variante _java. Se sustituye solo la
+          # etiqueta citada exacta (forma :nombre y forma completa
+          # //directorio:nombre) por la variante _java que el propio
+          # mensaje indica, en el BUILD.gn del objetivo señalado; la
+          # definición generate_jni("nombre") no lleva dos puntos y
+          # no se toca. Si la etiqueta vieja no está citada en ese
+          # archivo, no se parchea.
+          m = re.search(r'Do not depend on generate_jni\(\) target (\S+) directly in deps of (//[^;\s]+); depend on (\S+) instead\.', texto)
+          if m:
+              etiqueta_vieja, objetivo, etiqueta_nueva = m.group(1), m.group(2), m.group(3)
+              directorio_objetivo = objetivo[2:].split(':')[0]
+              archivo = (directorio_objetivo + '/BUILD.gn') if directorio_objetivo else 'BUILD.gn'
+              nombre_viejo = etiqueta_vieja.split(':')[-1]
+              nombre_nuevo = etiqueta_nueva.split(':')[-1]
+              directorio_nuevo = etiqueta_nueva[2:].split(':')[0] if etiqueta_nueva.startswith('//') else directorio_objetivo
+              if nombre_nuevo != nombre_viejo and os.path.isfile(archivo):
+                  contenido = open(archivo).read()
+                  formas_viejas = ['"' + etiqueta_vieja + '"']
+                  if etiqueta_vieja.startswith(':'):
+                      formas_viejas.append('"//' + directorio_objetivo + ':' + nombre_viejo + '"')
+                  forma_nueva = ('":' + nombre_nuevo + '"') if directorio_nuevo == directorio_objetivo else ('"//' + directorio_nuevo + ':' + nombre_nuevo + '"')
+                  total = 0
+                  for forma_vieja in formas_viejas:
+                      total += contenido.count(forma_vieja)
+                      contenido = contenido.replace(forma_vieja, forma_nueva)
+                  if total:
+                      with open(archivo, 'w') as f:
+                          f.write(contenido)
+                      print(archivo + ' dependencia generate_jni ' + etiqueta_vieja + ' cambiada a ' + forma_nueva.strip('"') + ' (' + str(total) + ' vez/veces) por Assertion failed en internal_rules.gni (depende de la variante _java)')
+                      sys.exit(0)
           m = re.search(r'Value collision\..*?defaults contains "([A-Za-z_][A-Za-z0-9_]*)".*?See //[^:]+:\d+:\d+: defined here\..*?See (//[^:]+):\d+:\d+: defined here\.', texto, re.S)
           if m:
               variable, archivo = m.group(1), m.group(2)[2:]
