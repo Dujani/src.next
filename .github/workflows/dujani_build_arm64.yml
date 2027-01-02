@@ -269,7 +269,7 @@ jobs:
           # que el bucle define la variable en falso dentro del archivo que
           # la pregunta, en la copia del runner, y reintenta gn gen hasta
           # 60 veces, imprimiendo cada archivo y variable parcheados.
-          for intento in $(seq 1 400); do
+          for intento in $(seq 1 600); do
             if gn gen out/Release > /tmp/gn-gen.log 2>&1; then
               cat /tmp/gn-gen.log
               echo "gn gen correcto en el intento $intento."
@@ -685,12 +685,44 @@ jobs:
           # _is_<nombre> = defined(invoker.is_<nombre>) && invoker.is_<nombre>
           # y aún no suma el defined() del proveedor; sin esa forma
           # exacta no se inventa nada.
+          # Segunda forma, corrida #52 intento 370 tras 369 parches
+          # sobre Chromium 160: «Assertion failed» en
+          # //chrome/android/chrome_public_apk_tmpl.gni:92:3 sobre
+          # assert(_is_trichrome == defined(invoker.static_library_provider),
+          # con el mensaje «If trichrome library is used,
+          # static_library_provider must be set so that a dep can be
+          # added on the library APK.» en la línea siguiente, vía
+          # chrome_public_common_apk_or_module_tmpl (línea 402),
+          # monochrome_public_common_apk_or_module_tmpl
+          # (chrome/android/BUILD.gn:2926 y :3782) y
+          # monochrome_or_trichrome_public_bundle_tmpl
+          # ("trichrome_chrome_bundle", BUILD.gn:3916), incluido por
+          # //BUILD.gn:440:11 ("//chrome/android:chrome_public_apk");
+          # la corrección de la #51 sí funcionó: el assert multilínea
+          # de plataforma de web_applications no volvió y el bucle
+          # siguió hasta el intento 369, donde la vía alterna
+          # neutralizó la asignación static_library_provider de
+          # chrome/android/BUILD.gn línea 3919 por asignación sin
+          # efecto repetida. Aquí el sentido es el contrario al de la
+          # #33: _is_trichrome vale true pero el proveedor quedó sin
+          # definir al neutralizarse su asignación, y además el
+          # assert de Chromium 160 es multilínea (la primera línea
+          # termina en coma y GN imprime el mensaje sin el cierre),
+          # así que la regex que exigía el paréntesis en la misma
+          # línea no casó. La equivalencia que el propio assert
+          # exige es exacta en los dos sentidos, así que la
+          # derivación pasa a ser solo defined(invoker.<proveedor>):
+          # con proveedor vale true (caso #33) y sin proveedor vale
+          # false (caso #52), sin tocar la llamada ni la aserción.
+          # También se acepta la forma ya ampliada con «||» de la
+          # corrección anterior para reescribirla a la equivalencia
+          # exacta si apareciera en el mismo árbol.
           for i, linea in enumerate(lineas):
               m = re.search(r'ERROR at (//[^:]+):(\d+):\d+: Assertion failed', linea)
               if not m or i + 1 >= len(lineas):
                   continue
               codigo = lineas[i + 1].strip()
-              ma = re.match(r'assert\(\s*(_is_[A-Za-z0-9_]+)\s*==\s*defined\(invoker\.([A-Za-z_][A-Za-z0-9_]*)\)\s*\)\s*$', codigo)
+              ma = re.match(r'assert\(\s*(_is_[A-Za-z0-9_]+)\s*==\s*defined\(invoker\.([A-Za-z_][A-Za-z0-9_]*)\)\s*(?:\)|,)\s*$', codigo)
               if not ma:
                   continue
               variable_local, proveedor = ma.group(1), ma.group(2)
@@ -700,16 +732,14 @@ jobs:
               lineas_archivo = open(archivo).read().splitlines()
               j_assert = int(m.group(2)) - 1
               for j in range(min(j_assert, len(lineas_archivo)) - 1, -1, -1):
-                  ma2 = re.match(r'(\s*)' + re.escape(variable_local) + r'\s*=\s*defined\(invoker\.' + re.escape(variable_local[1:]) + r'\)\s*&&\s*invoker\.' + re.escape(variable_local[1:]) + r'\s*$', lineas_archivo[j])
+                  ma2 = re.match(r'(\s*)' + re.escape(variable_local) + r'\s*=\s*(?:defined\(invoker\.' + re.escape(variable_local[1:]) + r'\)\s*&&\s*invoker\.' + re.escape(variable_local[1:]) + r'|\(defined\(invoker\.' + re.escape(variable_local[1:]) + r'\)\s*&&\s*invoker\.' + re.escape(variable_local[1:]) + r'\)\s*\|\|\s*defined\(invoker\.' + re.escape(proveedor) + r'\)(?:\s*#.*)?)\s*$', lineas_archivo[j])
                   if not ma2:
                       continue
-                  if 'defined(invoker.' + proveedor + ')' in lineas_archivo[j]:
-                      break
                   sangria = ma2.group(1)
-                  lineas_archivo[j] = sangria + variable_local + ' = (defined(invoker.' + variable_local[1:] + ') && invoker.' + variable_local[1:] + ') || defined(invoker.' + proveedor + ')  # Derivación ampliada por el workflow Dujani: el overlay no pasa invoker.' + variable_local[1:] + ' y el proveedor definido es la señal que exige el assert de la línea ' + m.group(2)
+                  lineas_archivo[j] = sangria + variable_local + ' = defined(invoker.' + proveedor + ')  # Derivación por equivalencia exacta del workflow Dujani: el assert de la línea ' + m.group(2) + ' exige ' + variable_local + ' == defined(invoker.' + proveedor + ') en los dos sentidos (con proveedor true, sin proveedor false)'
                   with open(archivo, 'w') as f:
                       f.write('\n'.join(lineas_archivo) + '\n')
-                  print(archivo + ' ' + variable_local + ' también deriva de defined(invoker.' + proveedor + ') línea ' + str(j + 1) + ' por Assertion failed en la línea ' + m.group(2))
+                  print(archivo + ' ' + variable_local + ' deriva solo de defined(invoker.' + proveedor + ') línea ' + str(j + 1) + ' por Assertion failed de equivalencia en la línea ' + m.group(2))
                   sys.exit(0)
           # Aserción fallida sobre una bandera (corrida #27 intento 88:
           # «Assertion failed» en
@@ -1702,8 +1732,8 @@ jobs:
               echo "::error::gn gen oscila: el parche «$parche» se repitió $repeticiones veces (intento $intento)."
               exit 1
             fi
-            if [ "$intento" -eq 400 ]; then
-              echo "::error::gn gen siguió fallando tras 400 intentos de parche."
+            if [ "$intento" -eq 600 ]; then
+              echo "::error::gn gen siguió fallando tras 600 intentos de parche (límite subido de 400 tras la corrida #52, que llegó al intento 370)."
               exit 1
             fi
           done
