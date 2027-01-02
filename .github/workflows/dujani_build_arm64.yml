@@ -497,7 +497,7 @@ jobs:
                   'playcore_target': '"//third_party/android_deps:com_google_android_play_feature_delivery_java"',
               }
               for linea2 in lineas[i + 1:]:
-                  mc = re.search(r'See (//[^:]+):\d+:\d+: whence it was called', linea2)
+                  mc = re.search(r'See (//[^:]+):\d+:\d+: whence (?:it|[A-Za-z_][A-Za-z0-9_]*) was called', linea2)
                   if not mc:
                       continue
                   archivo = mc.group(1)[2:]
@@ -546,7 +546,7 @@ jobs:
               if m_err:
                   archivos_candidatos.append(m_err.group(1)[2:])
               for linea2 in lineas[i + 1:]:
-                  mc = re.search(r'See (//[^:]+):\d+:\d+: whence it was called', linea2)
+                  mc = re.search(r'See (//[^:]+):\d+:\d+: whence (?:it|[A-Za-z_][A-Za-z0-9_]*) was called', linea2)
                   if mc:
                       archivos_candidatos.append(mc.group(1)[2:])
               mm_rhs = re.search(r'=\s*([A-Za-z_][A-Za-z0-9_]*)\s*$', codigo)
@@ -806,7 +806,7 @@ jobs:
                           sys.exit(0)
               llamada = None
               for linea2 in lineas[i + 1:i + 8]:
-                  mc = re.search(r'See (//[^:]+):(\d+):\d+: whence it was called', linea2)
+                  mc = re.search(r'See (//[^:]+):(\d+):\d+: whence (?:it|[A-Za-z_][A-Za-z0-9_]*) was called', linea2)
                   if mc:
                       llamada = (mc.group(1)[2:], int(mc.group(2)))
                       break
@@ -834,9 +834,15 @@ jobs:
               if re.search(r'^\s*' + re.escape(variable) + r'\s*=', '\n'.join(lineas_archivo[k:fin]), re.M):
                   continue
               lhs = re.match(r'\s*([A-Za-z_][A-Za-z0-9_]*)\s*\+?=', codigo)
-              if variable.endswith('_version_code'):
+              # Corrida #50 intento 321: la variable se llama
+              # exactamente version_code (no termina en
+              # _version_code) y GN señala la llamada como «whence
+              # system_image_stub_apk was called», no «whence it was
+              # called»; por eso este manejador no la atendió. El
+              # nombre exacto también es cadena de versión.
+              if variable == 'version_code' or variable.endswith('_version_code'):
                   valor = '"819506004"'
-              elif variable.endswith('_version_name'):
+              elif variable == 'version_name' or variable.endswith('_version_name'):
                   valor = '"160.0.8195.60"'
               elif (lhs and lhs.group(1) in ('deps', 'sources', 'configs', 'visibility')) or variable.endswith(('_targets', '_deps', '_sources', '_java_sources', '_configs', '_flags', '_dirs', '_descs')):
                   valor = '[]'
@@ -1289,7 +1295,7 @@ jobs:
                               z.writestr('META-INF/MANIFEST.MF', 'Manifest-Version: 1.0\n')
                   crear_placeholder(ruta)
                   creados = [ruta]
-                  mw = re.search(r'See (//[^:]+):\d+:\d+: whence it was called', texto)
+                  mw = re.search(r'See (//[^:]+):\d+:\d+: whence (?:it|[A-Za-z_][A-Za-z0-9_]*) was called', texto)
                   if mw and os.path.isfile(mw.group(1)[2:]):
                       base = os.path.dirname(mw.group(1)[2:])
                       contenido = open(mw.group(1)[2:]).read()
