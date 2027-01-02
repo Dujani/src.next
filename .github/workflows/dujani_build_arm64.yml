@@ -1440,7 +1440,47 @@ jobs:
                                       break
                                   if not destino:
                                       destino = imp
-                          if funcion in ('generate_event_interfaces', 'polymer_modulizer', 'js_modulizer', 'generate_product_config_srcjar', 'generate_jni_registration', 'action_foreach_with_pydeps') or funcion.endswith('_test_apk_tmpl'):
+                          if funcion == 'action_foreach_with_pydeps':
+                              # Corrida #48 intento 242 tras 241 parches:
+                              # la definición group de la #47 sí se aplicó
+                              # y el bucle avanzó, pero android_library_
+                              # factory_tmpl.gni:98 hace sources =
+                              # get_target_outputs(":$_process_factory_
+                              # target_name") y GN responde literal
+                              # «This target is a binary target which
+                              # can't be queried for its outputs during
+                              # the build. It will work for action,
+                              # action_foreach, generated_file, and copy
+                              # targets», llamado desde
+                              # //chrome/browser/feedback/android/BUILD.gn:31:1
+                              # android_library_factory("factory_java"),
+                              # incluido por internal_rules.gni:4225:32;
+                              # cierre «gn gen falló por una causa
+                              # distinta a una variable no definida
+                              # parcheable (intento 242)» y exit code 1.
+                              # Causa raíz: un group no tiene salidas
+                              # consultables; la plantilla vieja era un
+                              # action_foreach con dependencias Python.
+                              # Se define como action_foreach real
+                              # reenviando todo lo del invoker salvo
+                              # pydeps (la única variable que
+                              # action_foreach no acepta), para que el
+                              # objetivo de proceso exista, sus salidas
+                              # se puedan consultar y el script del
+                              # overlay se ejecute de verdad al compilar;
+                              # si el script o sus entradas ya no existen
+                              # en 160, el fallo saldrá ahí y se
+                              # corregirá entonces.
+                              definicion = ('# Definición declarada por el workflow Dujani: action_foreach_with_pydeps no existe en este árbol; plantilla action_foreach real reenviando el invoker salvo pydeps, para que get_target_outputs pueda consultar sus salidas.\n'
+                                            'template("action_foreach_with_pydeps") {\n'
+                                            '  if (defined(invoker.pydeps)) {\n'
+                                            '    not_needed(invoker, [ "pydeps" ])\n'
+                                            '  }\n'
+                                            '  action_foreach(target_name) {\n'
+                                            '    forward_variables_from(invoker, "*", [ "pydeps" ])\n'
+                                            '  }\n'
+                                            '}\n')
+                          elif funcion in ('generate_event_interfaces', 'polymer_modulizer', 'js_modulizer', 'generate_product_config_srcjar', 'generate_jni_registration') or funcion.endswith('_test_apk_tmpl'):
                               definicion = ('# Definición declarada por el workflow Dujani: ' + funcion + ' no existe en este árbol; plantilla group sin generación para que el objetivo exista.\n'
                                             'template("' + funcion + '") {\n'
                                             '  group(target_name) {\n'
