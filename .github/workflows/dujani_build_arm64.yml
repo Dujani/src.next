@@ -997,6 +997,70 @@ jobs:
                       f.write(nuevo)
                   print(archivo + ' ' + variable + ' nace con ' + elemento + ' para el -= posterior')
                   sys.exit(0)
+          # Error de sintaxis tras un not_needed nuestro en un scope
+          # literal (corrida #53 intento 374 tras 373 parches:
+          # «ERROR at //chrome/android/chrome_public_apk_tmpl.gni:413:7:
+          # Expecting assignment or function call.» sobre
+          # «is_monochrome = !is_trichrome», incluido por
+          # //BUILD.gn:440:11 con la dependencia
+          # "//chrome/android:chrome_public_apk",; la corrección de la
+          # #52 sí funcionó: el assert multilínea de equivalencia
+          # _is_trichrome cayó en el intento 372, se parcheó la
+          # derivación a defined(invoker.static_library_provider) en
+          # la línea 79 y no volvió, y el bucle siguió hasta el 373).
+          # Causa raíz doble: is_trichrome se asigna dentro del scope
+          # literal «_overrides = { ... }» de
+          # monochrome_public_common_apk_or_module_tmpl en el overlay
+          # Kiwi, con la expresión partida tras «&&»
+          # (is_trichrome = defined(invoker.use_trichrome_library) &&
+          # invoker.use_trichrome_library, is_monochrome =
+          # !is_trichrome en la línea siguiente). El manejador de
+          # asignación sin efecto no contaba «&&» como continuación,
+          # así que en el intento 373 insertó su marca
+          # not_needed([ "is_trichrome" ]) en la línea 411, entre el
+          # operador y su operando (línea 412), y además en un scope
+          # literal GN solo acepta asignaciones (e if), no llamadas
+          # como not_needed; GN abortó en is_monochrome (413).
+          # is_trichrome quedó sin efecto porque, tras la derivación
+          # exacta del intento 372, la plantilla interna ya no lee
+          # invoker.is_trichrome. La prevención va en el manejador de
+          # asignación sin efecto (continuación tras operador y marca
+          # dummy en scope literal); este manejador es la red de
+          # seguridad: si a pocas líneas por encima de la señalada
+          # está exactamente nuestra marca not_needed, se retira de
+          # ahí y se inserta justo antes de la línea señalada una
+          # asignación dummy con guión bajo que lee la variable: GN
+          # exime a las variables que empiezan por «_» de la
+          # comprobación de asignación sin efecto, la asignación
+          # original queda usada y el scope literal sigue siendo
+          # válido. Sin esa marca exacta no se toca nada.
+          for i, linea in enumerate(lineas):
+              m = re.search(r'ERROR at (//[^:]+):(\d+):\d+: Expecting assignment or function call', linea)
+              if not m:
+                  continue
+              archivo = m.group(1)[2:]
+              if not os.path.isfile(archivo):
+                  continue
+              lineas_archivo = open(archivo).read().splitlines()
+              j_error = int(m.group(2)) - 1
+              mm = None
+              j_marca = None
+              for j in range(j_error - 1, max(-1, j_error - 7), -1):
+                  if j >= len(lineas_archivo):
+                      continue
+                  mm = re.match(r'(\s*)not_needed\(\[ "([A-Za-z_][A-Za-z0-9_]*)" \]\)\s*# Declarada por el workflow Dujani', lineas_archivo[j])
+                  if mm:
+                      j_marca = j
+                      break
+              if not mm:
+                  continue
+              sangria, variable = mm.group(1), mm.group(2)
+              del lineas_archivo[j_marca]
+              lineas_archivo.insert(j_error - 1, sangria + '_dujani_usada_' + variable + ' = ' + variable + '  # Declarada por el workflow Dujani: sustituye al not_needed que GN no acepta en un scope literal (Expecting assignment or function call)')
+              with open(archivo, 'w') as f:
+                  f.write('\n'.join(lineas_archivo) + '\n')
+              print(archivo + ' _dujani_usada_' + variable + ' = ' + variable + ' línea ' + str(j_error) + ' por Expecting assignment or function call tras not_needed en scope literal')
+              sys.exit(0)
           # Asignación sin efecto (corrida #10 intento 32:
           # rs_cxx_bindings en base/BUILD.gn, variable que el
           # mixed_component real consumiría y la adaptación del bucle
@@ -1058,7 +1122,12 @@ jobs:
                               # Corrida #49: la asignación puede partirse
                               # tras el «=» (valor en la línea siguiente);
                               # no cerrar hasta que la sentencia acabe.
-                              if balance <= 0 and not termina.endswith(('=', '+', '-', ',', '(', '[', '{')):
+                              # Corrida #53: también puede partirse tras
+                              # un operador («&&» en is_trichrome =
+                              # defined(...) && invoker...); sin «&»/«|»
+                              # en la lista se cerraba la sentencia entre
+                              # el operador y su operando.
+                              if balance <= 0 and not termina.endswith(('=', '+', '-', ',', '(', '[', '{', '&', '|', '*', '/', '%', '<', '>', '.')):
                                   break
                           with open(archivo_error, 'w') as f:
                               f.write('\n'.join(lineas_archivo) + '\n')
@@ -1085,9 +1154,45 @@ jobs:
                               k += 1
                               # Corrida #49: no insertar not_needed entre
                               # el «=» y el valor de la línea siguiente.
-                              if balance <= 0 and not termina.endswith(('=', '+', '-', ',', '(', '[', '{')):
+                              # Corrida #53 intento 373: tampoco entre un
+                              # operador y su operando; is_trichrome =
+                              # defined(invoker.use_trichrome_library) &&
+                              # invoker.use_trichrome_library se partía
+                              # tras «&&» y la marca cayó en medio de la
+                              # expresión (línea 411), rompiendo la
+                              # sintaxis en is_monochrome (intento 374).
+                              if balance <= 0 and not termina.endswith(('=', '+', '-', ',', '(', '[', '{', '&', '|', '*', '/', '%', '<', '>', '.')):
                                   break
-                          marca = sangria + 'not_needed([ "' + variable + '" ])  # Declarada por el workflow Dujani: asignación sin efecto en este ámbito'
+                          # Corrida #53 intento 373: si la asignación
+                          # vive directamente en un scope literal
+                          # («_overrides = { ... }» en
+                          # chrome_public_apk_tmpl.gni del overlay),
+                          # not_needed no es válido ahí (GN solo
+                          # acepta asignaciones en el scope y aborta
+                          # en la línea siguiente con «Expecting
+                          # assignment or function call», intento
+                          # 374). Se busca la llave que abre el ámbito
+                          # que contiene la asignación; si esa llave
+                          # viene de un «= {», un «[ {», una coma o va
+                          # sola, es scope literal y la marca pasa a
+                          # ser una asignación dummy con guión bajo
+                          # que lee la variable (GN exime a las
+                          # variables «_» de la comprobación de sin
+                          # efecto). En bloques normales (template,
+                          # target, if, invocación) se conserva el
+                          # not_needed de siempre.
+                          en_scope_literal = False
+                          profundidad = 0
+                          for kk in range(j - 1, -1, -1):
+                              profundidad += lineas_archivo[kk].count('}') - lineas_archivo[kk].count('{')
+                              if profundidad < 0:
+                                  apertura = lineas_archivo[kk].strip()
+                                  en_scope_literal = apertura == '{' or bool(re.search(r'(?:=|\[|,)\s*\{\s*(?:#.*)?$', apertura))
+                                  break
+                          if en_scope_literal:
+                              marca = sangria + '_dujani_usada_' + variable + ' = ' + variable + '  # Declarada por el workflow Dujani: asignación sin efecto en scope literal, donde not_needed no es válido'
+                          else:
+                              marca = sangria + 'not_needed([ "' + variable + '" ])  # Declarada por el workflow Dujani: asignación sin efecto en este ámbito'
                           # Corrida #31 intento 128: la misma variable
                           # (android_test_apk_name) sin efecto en otro
                           # ámbito del mismo archivo (línea 3559, tras
@@ -1101,7 +1206,7 @@ jobs:
                               lineas_archivo.insert(k, marca)
                               with open(archivo_error, 'w') as f:
                                   f.write('\n'.join(lineas_archivo) + '\n')
-                              print(archivo_error + ' not_needed ' + variable + ' en su ámbito línea ' + str(k + 1))
+                              print(archivo_error + (' _dujani_usada_' + variable + ' = ' + variable + ' en scope literal línea ' if en_scope_literal else ' not_needed ' + variable + ' en su ámbito línea ') + str(k + 1))
                               sys.exit(0)
                   if not os.path.isfile(destino):
                       continue
