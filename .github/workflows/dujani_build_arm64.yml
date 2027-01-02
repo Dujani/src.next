@@ -1305,7 +1305,7 @@ jobs:
                       # no existe en este árbol, se usa component() como
                       # adaptación declarada en el registro, excluyendo las
                       # variables rs_* de Rust.
-                      if funcion in ('nocompile_test', 'generate_event_interfaces', 'polymer_modulizer', 'js_modulizer', 'generate_product_config_srcjar', 'generate_jni_registration') or funcion.endswith('_test_apk_tmpl'):
+                      if funcion in ('nocompile_test', 'generate_event_interfaces', 'polymer_modulizer', 'js_modulizer', 'generate_product_config_srcjar', 'generate_jni_registration', 'action_foreach_with_pydeps') or funcion.endswith('_test_apk_tmpl'):
                           # Corrida #16: pruebas que no deben compilar,
                           # plantilla ausente del árbol 160. Definición
                           # vacía declarada del workflow, sin objetivo,
@@ -1403,6 +1403,32 @@ jobs:
                           # generate_product_config_srcjar: el objetivo existe
                           # y las dependencias resuelven sin generar el
                           # registro JNI viejo.
+                          # Corrida #47 intento 251 tras 250 parches:
+                          # ERROR at
+                          # //chrome/android/features/android_library_factory_tmpl.gni:76:3:
+                          # Unknown function sobre
+                          # action_foreach_with_pydeps(_process_factory_target_name),
+                          # llamado desde android_library_factory en
+                          # //chrome/browser/feedback/android/BUILD.gn:31:1;
+                          # el registro imprimió «Plantilla
+                          # action_foreach_with_pydeps definida en: ningún
+                          # .gni del árbol» y cerró «gn gen falló por una
+                          # causa distinta a una variable no definida
+                          # parcheable (intento 251)». La corrección de la
+                          # #46 sí funcionó: intento 133 definió
+                          # generate_jni_registration como group declarado
+                          # en build/util/version.gni y el bucle siguió
+                          # hasta el 250. Causa raíz: el
+                          # android_library_factory_tmpl.gni del overlay
+                          # Kiwi viejo llama a action_foreach_with_pydeps,
+                          # plantilla que el árbol Chromium 160 ya no
+                          # define en ningún .gni. Se define como group
+                          # declarado igual que generate_jni_registration,
+                          # para que el objetivo de proceso de la factory
+                          # exista y las dependencias resuelvan sin generar
+                          # lo que generaba la plantilla vieja; si la
+                          # compilación necesita lo generado, el fallo
+                          # saldrá ahí y se corregirá entonces.
                           contenido_uso = open(archivo).read()
                           destino = None
                           preferido = {'polymer_modulizer': 'polymer.gni',
@@ -1414,7 +1440,7 @@ jobs:
                                       break
                                   if not destino:
                                       destino = imp
-                          if funcion in ('generate_event_interfaces', 'polymer_modulizer', 'js_modulizer', 'generate_product_config_srcjar', 'generate_jni_registration') or funcion.endswith('_test_apk_tmpl'):
+                          if funcion in ('generate_event_interfaces', 'polymer_modulizer', 'js_modulizer', 'generate_product_config_srcjar', 'generate_jni_registration', 'action_foreach_with_pydeps') or funcion.endswith('_test_apk_tmpl'):
                               definicion = ('# Definición declarada por el workflow Dujani: ' + funcion + ' no existe en este árbol; plantilla group sin generación para que el objetivo exista.\n'
                                             'template("' + funcion + '") {\n'
                                             '  group(target_name) {\n'
