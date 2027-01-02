@@ -605,12 +605,35 @@ jobs:
           # si la compilación lo necesita de verdad, el fallo saldrá
           # ahí y se corregirá entonces. Sin esa línea exacta o sin
           # etiqueta coincidente no se inventa nada.
+          # Tercera forma, corrida #51 intento 317 tras 316 parches:
+          # «Assertion failed» en
+          # //chrome/browser/web_applications/BUILD.gn:12:1 sobre
+          # assert(!is_android, con el mensaje en la línea siguiente
+          # ("Android shouldn't use anything in
+          # //chrome/web_applications"), incluido desde
+          # //chrome/test/BUILD.gn:3388:7 con la dependencia
+          # "//chrome/browser/web_applications:unit_tests",; el
+          # manejador ya existía pero exigía el paréntesis de cierre
+          # en la misma línea del assert y este assert multilínea
+          # termina la primera línea en coma, así que no casó; la
+          # corrección de la #50 sí funcionó: «No value named
+          # "version_code" in scope "invoker"» no volvió a aparecer
+          # en toda la corrida y el bucle siguió hasta el intento
+          # 316. En el registro GN imprime solo la primera línea
+          # del assert, terminada en coma, y después el mensaje sin
+          # el paréntesis de cierre, así que además de la forma
+          # completa en una línea se acepta esa primera línea de
+          # assert multilínea de plataforma terminada en coma (o en
+          # «||» si la lista positiva sigue en la línea siguiente),
+          # sin cambiar qué se neutraliza: solo la dependencia
+          # señalada por GN si su etiqueta apunta al directorio del
+          # assert.
           for i, linea in enumerate(lineas):
               m = re.search(r'ERROR at (//[^:]+):(\d+):\d+: Assertion failed', linea)
               if not m or i + 1 >= len(lineas):
                   continue
               codigo = lineas[i + 1].strip()
-              ma = re.match(r'assert\(\s*(?:!is_android\b.*|is_(?:win|mac|linux|chromeos|fuchsia|ios)(?:\s*\|\|\s*is_(?:win|mac|linux|chromeos|fuchsia|ios))*)\s*(?:,.*)?\)\s*$', codigo)
+              ma = re.match(r'assert\(\s*(?:!is_android\b.*|is_(?:win|mac|linux|chromeos|fuchsia|ios)(?:\s*\|\|\s*is_(?:win|mac|linux|chromeos|fuchsia|ios))*)\s*(?:,.*)?\)\s*$', codigo) or re.match(r'assert\(\s*(?:!is_android\b.*|is_(?:win|mac|linux|chromeos|fuchsia|ios)(?:\s*\|\|\s*is_(?:win|mac|linux|chromeos|fuchsia|ios))*)\s*(?:,|\|\|)\s*$', codigo)
               if not ma:
                   continue
               directorio = os.path.dirname(m.group(1)[2:])
