@@ -1305,7 +1305,7 @@ jobs:
                       # no existe en este árbol, se usa component() como
                       # adaptación declarada en el registro, excluyendo las
                       # variables rs_* de Rust.
-                      if funcion in ('nocompile_test', 'generate_event_interfaces', 'polymer_modulizer', 'js_modulizer', 'generate_product_config_srcjar') or funcion.endswith('_test_apk_tmpl'):
+                      if funcion in ('nocompile_test', 'generate_event_interfaces', 'polymer_modulizer', 'js_modulizer', 'generate_product_config_srcjar', 'generate_jni_registration') or funcion.endswith('_test_apk_tmpl'):
                           # Corrida #16: pruebas que no deben compilar,
                           # plantilla ausente del árbol 160. Definición
                           # vacía declarada del workflow, sin objetivo,
@@ -1395,6 +1395,14 @@ jobs:
                           # generar el srcjar viejo; si la compilación
                           # necesita lo generado, el fallo saldrá ahí y se
                           # corregirá entonces.
+                          # Corrida #46 intento 123: Unknown function
+                          # generate_jni_registration("chrome_jni_registration")
+                          # en //chrome/android/BUILD.gn:2217:3, plantilla
+                          # ausente de todo .gni de Chromium 160 (existía en
+                          # jni_zero.gni del 132). Group declarado igual que
+                          # generate_product_config_srcjar: el objetivo existe
+                          # y las dependencias resuelven sin generar el
+                          # registro JNI viejo.
                           contenido_uso = open(archivo).read()
                           destino = None
                           preferido = {'polymer_modulizer': 'polymer.gni',
@@ -1406,7 +1414,7 @@ jobs:
                                       break
                                   if not destino:
                                       destino = imp
-                          if funcion in ('generate_event_interfaces', 'polymer_modulizer', 'js_modulizer', 'generate_product_config_srcjar') or funcion.endswith('_test_apk_tmpl'):
+                          if funcion in ('generate_event_interfaces', 'polymer_modulizer', 'js_modulizer', 'generate_product_config_srcjar', 'generate_jni_registration') or funcion.endswith('_test_apk_tmpl'):
                               definicion = ('# Definición declarada por el workflow Dujani: ' + funcion + ' no existe en este árbol; plantilla group sin generación para que el objetivo exista.\n'
                                             'template("' + funcion + '") {\n'
                                             '  group(target_name) {\n'
